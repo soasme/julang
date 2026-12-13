@@ -57,6 +57,7 @@ The design says the implementation is a cache: you can delete it and regenerate 
 - `make check` is the gate. It refuses a missing or stale entry. If the entry is current, it builds the entry and runs:
   - the conformance cases in [`tests/conformance/`](../tests/conformance), each a command, an exit code and the exact output, taken from the spec's examples;
   - the spec's own examples, run by the entry (`make self`);
+  - a differential test (`make differential`). It mutates the conformance programs and generates session lines. Then it checks that the entry prints what the spec says it prints: for each case, the entry runs `check_sources` or `run_session` from `cli.ju` and compares. The seed is fixed, so the gate gives the same verdict every time. `make differential CASES=5000 SEED=7` searches further;
   - the entry's own tests and lints.
 - The remote cache is the GitHub release named `cache`. Its assets are entries named by key, such as `ju0-23fc44f7d55f86a3.tar.gz`. `make publish` runs the gate and uploads the entry under the current key. `make fetch` downloads the entry for the current key, or reports a cache miss. CI fetches, then runs the gate.
 - A versioned release publishes the entry's source as `ju0-<version>-src.tar.gz`. Publishing it starts a workflow that builds ju0 for Linux, macOS and Windows on x86-64 and Arm64, runs the conformance cases against each binary, and attaches the binaries that pass.

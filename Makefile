@@ -9,9 +9,9 @@ VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' $(CACHE)/Cargo.toml)
 STORE = cache
 ENTRY = ju0-$(KEY).tar.gz
 
-.PHONY: check key current build conformance self release fetch publish
+.PHONY: check key current build conformance self differential release fetch publish
 
-check: conformance self
+check: conformance self differential
 	$(MAKE) -C $(CACHE) check
 
 key:
@@ -28,6 +28,12 @@ build: current
 # the exact outputs the spec requires, against the entry's binary
 conformance: build
 	$(PYTHON) scripts/conformance.py $(JU0) tests/conformance
+
+CASES ?= 300
+SEED ?= 0
+
+differential: build
+	$(PYTHON) scripts/differential.py $(JU0) $(CASES) $(SEED)
 
 # the spec's own examples, run by the entry
 self: build
