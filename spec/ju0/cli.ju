@@ -1,0 +1,281 @@
+module ju0.cli
+  owners ju_core
+  edition 2027
+  verify standard
+
+use ju0.lexer.{Pos, LexError, LexErrorKind, lex, join, nat_text}
+use ju0.syntax.{SyntaxError, Line, parse, parse_line, token_text}
+use ju0.eval.{Program, StaticError, ExampleResult, Ctx, Value, load, eval, run_example, show, error_message, error_text}
+
+uses fs: Fs, stdin: Stdin
+
+record CliOutput
+  exit_code: Nat
+  stdout: String
+  stderr: String
+
+def pos_text(p: Pos) -> String = nat_text(p.line) ++ ":" ++ nat_text(p.column)
+
+def lex_code(k: LexErrorKind) -> String =
+  match k {
+    CommentForbidden => "E101", TabCharacter => "E102", BadCharacter => "E103", UnterminatedString => "E104",
+    BadEscape => "E105", BadDedent => "E106", UnbalancedClose => "E107", UnclosedBracket => "E108"
+  }
+
+def lex_text(k: LexErrorKind) -> String =
+  match k {
+    CommentForbidden => "comments are not allowed",
+    TabCharacter => "tab characters are not allowed",
+    BadCharacter => "character not allowed here",
+    UnterminatedString => "unterminated string",
+    BadEscape => "unknown escape sequence",
+    BadDedent => "dedent does not match any indentation level",
+    UnbalancedClose => "closing bracket does not match",
+    UnclosedBracket => "unclosed bracket"
+  }
+
+def lex_message(e: LexError) -> String =
+  "error[" ++ lex_code(e.kind) ++ "] " ++ pos_text(e.pos) ++ " " ++ lex_text(e.kind) ++ "\n"
+
+def syntax_message(e: SyntaxError) -> String =
+  "error[E200] " ++ pos_text(e.pos) ++ " unexpected " ++ token_text(e.found) ++ "\n"
+
+def static_message(e: StaticError) -> String =
+  (match e {
+    DuplicateName(n) => "error[E301] duplicate name " ++ n,
+    UnknownType(n) => "error[E302] unknown type " ++ n,
+    TypeArity(n) => "error[E303] wrong number of type arguments for " ++ n,
+    AssignInQuery(n) => "error[E304] query " ++ n ++ " assigns state",
+    AssignToNonState(n) => "error[E305] " ++ n ++ " is not a state variable",
+    DoubleAssign(n) => "error[E306] " ++ n ++ " is assigned twice",
+    ConstFailed(n, x) => "error[E307] const " ++ n ++ " failed: " ++ error_text(x),
+    StateInitFailed(n, x) => "error[E308] state " ++ n ++ " failed: " ++ error_text(x),
+    InitialInvariantFailed(n) => "error[E309] invariant " ++ n ++ " fails in the initial state"
+  }) ++ "\n"
+
+def load_source(src: String) -> Result[Program, String] =
+  match lex(src) {
+    Err(e) => Err(lex_message(e)),
+    Ok(ts) => (match parse(ts) {
+      Err(e) => Err(syntax_message(e)),
+      Ok(m) => (match load(m) {
+        Err(e) => Err(static_message(e)),
+        Ok(p) => Ok(p)
+      })
+    })
+  }
+
+def result_line(r: ExampleResult) -> String =
+  match r.failure {
+    None => "ok   " ++ r.name ++ "\n",
+    Some(msg) => "FAIL " ++ r.name ++ ": " ++ msg ++ "\n"
+  }
+
+def report(rs: Seq[ExampleResult]) -> CliOutput =
+  let failed = rs.filter(r => r.failure.is_some).len
+  CliOutput {
+    exit_code: (if failed == 0 then 0 else 1),
+    stdout: join(rs.map(r => result_line(r))) ++ "examples: " ++ nat_text(rs.len) ++ ", failed: " ++ nat_text(failed) ++ "\n",
+    stderr: ""
+  }
+
+def check_source(src: String) -> CliOutput =
+  match load_source(src) {
+    Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
+    Ok(p) => report(p.examples.map(c => run_example(p, c)))
+  }
+
+def split_from(cs: Seq[String], i: Nat, cur: String, acc: Seq[String]) -> Seq[String] =
+  (if i >= cs.len then (if cur == "" then acc else acc ++ [cur])
+  else if cs[i] == "\n" then split_from(cs, i + 1, "", acc ++ [cur])
+  else split_from(cs, i + 1, cur ++ cs[i], acc))
+
+def split_lines(s: String) -> Seq[String] = split_from(s.chars, 0, "", [])
+
+def is_blank(l: String) -> Bool = l.chars.all(c => c == " ")
+
+def session(p: Program, env: Map[String, Value], st: Map[String, Value], ls: Seq[String]) -> String =
+  if ls.len == 0 then "" else session_line(p, env, st, ls[0], ls.slice(1, ls.len))
+
+def session_line(p: Program, env: Map[String, Value], st: Map[String, Value], l: String, rest: Seq[String]) -> String =
+  (if is_blank(l) then session(p, env, st, rest)
+  else match lex(l) {
+    Err(e) => "! " ++ lex_message(e) ++ session(p, env, st, rest),
+    Ok(ts) => (match parse_line(ts) {
+      Err(e) => "! " ++ syntax_message(e) ++ session(p, env, st, rest),
+      Ok(LLet(n, x)) => (match eval(p, Stepping, env, st, x) {
+        Ok(o) => n ++ " = " ++ show(o.value) ++ "\n" ++ session(p, env.put(n, o.value), o.st, rest),
+        Err(err) => "! " ++ error_message(err) ++ "\n" ++ session(p, env, st, rest)
+      }),
+      Ok(LExpr(x)) => (match eval(p, Stepping, env, st, x) {
+        Ok(o) => "= " ++ show(o.value) ++ "\n" ++ session(p, env, o.st, rest),
+        Err(err) => "! " ++ error_message(err) ++ "\n" ++ session(p, env, st, rest)
+      })
+    })
+  })
+
+def run_session(src: String, input: String) -> CliOutput =
+  match load_source(src) {
+    Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
+    Ok(p) => CliOutput { exit_code: 0, stdout: session(p, {}, p.initial, split_lines(input)), stderr: "" }
+  }
+
+surface cli ju0
+  command "check <file>"
+    let src = fs.read_text(file) else exit 2 stderr "error[E001] cannot read " ++ file ++ "\n"
+    call check_source(src)
+    on out => exit out.exit_code stdout out.stdout stderr out.stderr
+
+  command "run <file>"
+    let src = fs.read_text(file) else exit 2 stderr "error[E001] cannot read " ++ file ++ "\n"
+    let input = stdin.read_all()
+    call run_session(src, input)
+    on out => exit out.exit_code stdout out.stdout stderr out.stderr
+
+  otherwise => exit 64 stderr "usage: ju0 check <file> | ju0 run <file>\n"
+
+def lines(xs: Seq[String]) -> String = join(xs.map(x => x ++ "\n"))
+
+const counter_src: String = lines([
+  "module counter",
+  "",
+  "state volatile",
+  "  n: Nat = 0",
+  "",
+  "action inc(by: Nat) -> Nat",
+  "  when n + by > 10 => n",
+  "  otherwise =>",
+  "    n' = n + by",
+  "    n'",
+  "",
+  "query get() -> Nat",
+  "  otherwise => n",
+  "",
+  "invariant small: n <= 10",
+  "",
+  "example counts_up",
+  "  check inc(by: 3) == 3",
+  "  check inc(by: 4) == 7",
+  "  check get() == 7",
+  "",
+  "example stops_at_ten",
+  "  repeat 3",
+  "    let r = inc(by: 4)",
+  "  check get() == 8"
+])
+
+const tour_src: String = lines([
+  "module tour",
+  "",
+  "type Pct = Nat where self <= 100",
+  "",
+  "record Bar",
+  "  done: Pct",
+  "  total: Nat",
+  "  invariant within: done <= total",
+  "",
+  "enum Shape { Circle(Nat), Square(Nat) }",
+  "",
+  "def area(s: Shape) -> Nat = match s { Circle(r) => 3 * r * r, Square(w) => w * w }",
+  "",
+  "example arithmetic_floors",
+  "  check -7 / 2 == -4",
+  "  check -7 % 2 == 1",
+  "  check 7 / -2 == -4",
+  "",
+  "example logic_short_circuits",
+  "  check !(false && 1 / 0 == 0)",
+  "  check true || 1 / 0 == 0",
+  "",
+  "example collections_are_ordered",
+  "  check {}.put(\"b\", 2).put(\"a\", 1).values == [1, 2]",
+  "  check {3, 1, 2} == {1, 2, 3}",
+  "",
+  "example records_and_enums",
+  "  let b = Bar { done: 3, total: 10 }",
+  "  check Bar { ..b, done: 4 }.done == 4",
+  "  check [Square(3), Circle(1)].map(s => area(s)) == [9, 3]",
+  "",
+  "example refinement_is_checked",
+  "  check Bar { done: 200, total: 300 }.total == 300"
+])
+
+const broken_src: String = lines([
+  "module broken",
+  "",
+  "const limit: Nat = 3",
+  "",
+  "example wrong_sum",
+  "  check 1 + 1 == limit",
+  "",
+  "example divides",
+  "  check 7 / 0 == 1"
+])
+
+const context_src: String = lines([
+  "module ctx",
+  "",
+  "state volatile",
+  "  n: Nat = 0",
+  "",
+  "action bump() -> Nat",
+  "  otherwise =>",
+  "    n' = n + 1",
+  "    n'",
+  "",
+  "query sneaky() -> Nat",
+  "  otherwise => bump()",
+  "",
+  "example sneaky_fails",
+  "  check sneaky() == 1"
+])
+
+example passing_examples_exit_zero
+  check check_source(counter_src) == CliOutput {
+    exit_code: 0,
+    stdout: "ok   counts_up\nok   stops_at_ten\nexamples: 2, failed: 0\n",
+    stderr: ""
+  }
+
+example language_tour
+  check check_source(tour_src) == CliOutput {
+    exit_code: 1,
+    stdout: "ok   arithmetic_floors\nok   logic_short_circuits\nok   collections_are_ordered\nok   records_and_enums\nFAIL refinement_is_checked: error[E411] value 200 violates the refinement of Pct\nexamples: 5, failed: 1\n",
+    stderr: ""
+  }
+
+example failures_name_the_check
+  check check_source(broken_src) == CliOutput {
+    exit_code: 1,
+    stdout: "FAIL wrong_sum: check failed: 1 + 1 == limit\nFAIL divides: error[E403] division by zero\nexamples: 2, failed: 2\n",
+    stderr: ""
+  }
+
+example queries_cannot_step
+  check check_source(context_src) == CliOutput {
+    exit_code: 1,
+    stdout: "FAIL sneaky_fails: error[E415] bump cannot be used here\nexamples: 1, failed: 1\n",
+    stderr: ""
+  }
+
+example lex_errors_exit_two
+  check check_source("module m\n# note\n") == CliOutput { exit_code: 2, stdout: "", stderr: "error[E101] 2:1 comments are not allowed\n" }
+
+example syntax_errors_exit_two
+  check check_source("module m\nconst x: Int = 1 +\n") == CliOutput { exit_code: 2, stdout: "", stderr: "error[E200] 2:19 unexpected newline\n" }
+
+example static_errors_exit_two
+  check check_source("module m\nconst x: Int = 1\nconst x: Int = 2\n") == CliOutput { exit_code: 2, stdout: "", stderr: "error[E301] duplicate name x\n" }
+
+example no_examples_is_a_pass
+  check check_source("module m\nconst x: Int = 1\n") == CliOutput { exit_code: 0, stdout: "examples: 0, failed: 0\n", stderr: "" }
+
+example sessions_keep_state
+  check run_session(counter_src, "inc(by: 2)\nlet x = get()\nx + 1\n\ninc(by: 20)\n{}.put(1, \"x\")\nfoo\n") == CliOutput {
+    exit_code: 0,
+    stdout: "= 2\nx = 2\n= 3\n= 2\n= {1: \"x\"}\n! error[E401] unknown name foo\n",
+    stderr: ""
+  }
+
+example sessions_report_bad_lines
+  check run_session(counter_src, "inc(by: \n") == CliOutput { exit_code: 0, stdout: "! error[E108] 1:9 unclosed bracket\n", stderr: "" }

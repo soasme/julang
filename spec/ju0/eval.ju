@@ -1,0 +1,1112 @@
+module ju0.eval
+  owners ju_core
+  edition 2027
+  verify standard
+
+use ju0.lexer.{join, join_sep, int_text, quote}
+use ju0.syntax.{TypeRef, Pattern, Expr, Arg, FieldInit, MatchArm, Stmt, Body, Arm, Param, FieldDecl, NamedExpr, Variant, StateVar, OpKind, Item, Module, emit_expr, render_tokens, strip_prime}
+
+enum Value {
+  VBool(Bool), VInt(Int), VStr(String),
+  VSeq(Seq[Value]), VSet(Seq[Value]), VMap(Seq[Entry]),
+  VRecord(String, Seq[FieldValue]),
+  VCtor(String, Nat, String, Seq[Value]),
+  VFun(Closure)
+}
+
+record Entry
+  key: Value
+  value: Value
+
+record FieldValue
+  name: String
+  value: Value
+
+enum Ctx { Pure, Read, Stepping }
+
+record Closure
+  params: Seq[String]
+  body: Expr
+  env: Map[String, Value]
+  st: Map[String, Value]
+  ctx: Ctx
+
+enum EvalError {
+  NameError(String), TypeMismatch(String), DivByZero, MissingKey(Value), IndexOutOfRange(Int),
+  UnwrapNone, UnwrapErr(Value), NoArmMatched(String), NoMatch(Value),
+  BoundaryFailed(String, Value), RefinementFailed(String, Value), InvariantViolated(String),
+  FieldError(String), ArityError(String), ContextError(String), UnassignedPrime(String),
+  FunctionValue, NoMethod(String)
+}
+
+enum StaticError {
+  DuplicateName(String), UnknownType(String), TypeArity(String),
+  AssignInQuery(String), AssignToNonState(String), DoubleAssign(String),
+  ConstFailed(String, EvalError), StateInitFailed(String, EvalError), InitialInvariantFailed(String)
+}
+
+enum TypeInfo { AliasType(TypeRef, Option[Expr]), RecordType(Seq[FieldDecl], Seq[NamedExpr]), EnumType(Seq[Variant]) }
+
+record CtorInfo
+  owner: String
+  index: Nat
+  payload: Seq[TypeRef]
+
+record DefInfo
+  params: Seq[Param]
+  ret: TypeRef
+  body: Body
+
+record OpInfo
+  kind: OpKind
+  params: Seq[Param]
+  ret: TypeRef
+  lets: Seq[Stmt]
+  arms: Seq[Arm]
+
+record ExampleCase
+  name: String
+  stmts: Seq[Stmt]
+
+record Program
+  types: Map[String, TypeInfo]
+  ctors: Map[String, CtorInfo]
+  consts: Map[String, Value]
+  defs: Map[String, DefInfo]
+  ops: Map[String, OpInfo]
+  vars: Seq[StateVar]
+  invariants: Seq[NamedExpr]
+  examples: Seq[ExampleCase]
+  initial: Map[String, Value]
+
+record Out
+  value: Value
+  st: Map[String, Value]
+
+record ListOut
+  values: Seq[Value]
+  st: Map[String, Value]
+
+record Args
+  values: Seq[Value]
+  names: Seq[String]
+  named: Bool
+  st: Map[String, Value]
+
+record FieldsOut
+  fields: Seq[FieldValue]
+  st: Map[String, Value]
+
+record ArmResult
+  value: Value
+  updates: Seq[FieldValue]
+
+const any_type: TypeRef = TypeRef { name: "_", args: [] }
+
+const builtin_types: Seq[String] = ["Int", "Nat", "Bool", "String", "Seq", "Set", "Map", "Option", "Result"]
+
+const builtin_ctors: Map[String, CtorInfo] = ({}
+  .put("None", CtorInfo { owner: "Option", index: 0, payload: [] })
+  .put("Some", CtorInfo { owner: "Option", index: 1, payload: [any_type] })
+  .put("Ok", CtorInfo { owner: "Result", index: 0, payload: [any_type] })
+  .put("Err", CtorInfo { owner: "Result", index: 1, payload: [any_type] }))
+
+const none_v: Value = VCtor("Option", 0, "None", [])
+
+def some_v(v: Value) -> Value = VCtor("Option", 1, "Some", [v])
+
+def plain(v: Value) -> Bool = match v { VFun(_) => false, _ => true }
+
+def ok(v: Value, st: Map[String, Value]) -> Result[Out, EvalError] = Ok(Out { value: v, st })
+
+def with_state(r: Result[Value, EvalError], st: Map[String, Value]) -> Result[Out, EvalError] =
+  match r { Ok(v) => ok(v, st), Err(x) => Err(x) }
+
+def rank(v: Value) -> Nat =
+  match v {
+    VBool(_) => 0, VInt(_) => 1, VStr(_) => 2, VSeq(_) => 3, VSet(_) => 4,
+    VMap(_) => 5, VRecord(_, _) => 6, VCtor(_, _, _, _) => 7, VFun(_) => 8
+  }
+
+def cmp_int(a: Int, b: Int) -> Int = if a < b then -1 else if a > b then 1 else 0
+
+def cmp_str(a: String, b: String) -> Int = if a < b then -1 else if a > b then 1 else 0
+
+def bool_num(v: Value) -> Int = match v { VBool(true) => 1, _ => 0 }
+
+def int_of(v: Value) -> Int = match v { VInt(n) => n, _ => 0 }
+
+def str_of(v: Value) -> String = match v { VStr(s) => s, _ => "" }
+
+def items_of(v: Value) -> Seq[Value] = match v { VSeq(xs) => xs, VSet(xs) => xs, _ => [] }
+
+def flat_entries(es: Seq[Entry]) -> Seq[Value] =
+  if es.len == 0 then [] else [es[0].key, es[0].value] ++ flat_entries(es.slice(1, es.len))
+
+def entries_of(v: Value) -> Seq[Entry] = match v { VMap(es) => es, _ => [] }
+
+def record_name(v: Value) -> String = match v { VRecord(n, _) => n, _ => "" }
+
+def record_values(v: Value) -> Seq[Value] = match v { VRecord(_, fs) => fs.map(f => f.value), _ => [] }
+
+def ctor_owner(v: Value) -> String = match v { VCtor(o, _, _, _) => o, _ => "" }
+
+def ctor_index(v: Value) -> Nat = match v { VCtor(_, i, _, _) => i, _ => 0 }
+
+def ctor_args(v: Value) -> Seq[Value] = match v { VCtor(_, _, _, xs) => xs, _ => [] }
+
+def compare(a: Value, b: Value) -> Int =
+  if rank(a) != rank(b) then cmp_int(rank(a), rank(b)) else compare_same(a, b)
+
+def compare_same(a: Value, b: Value) -> Int =
+  match a {
+    VBool(_) => cmp_int(bool_num(a), bool_num(b)),
+    VInt(x) => cmp_int(x, int_of(b)),
+    VStr(x) => cmp_str(x, str_of(b)),
+    VSeq(xs) => compare_seqs(xs, items_of(b)),
+    VSet(xs) => compare_seqs(xs, items_of(b)),
+    VMap(es) => compare_seqs(flat_entries(es), flat_entries(entries_of(b))),
+    VRecord(n, fs) => (if n != record_name(b) then cmp_str(n, record_name(b)) else compare_seqs(fs.map(f => f.value), record_values(b))),
+    VCtor(o, i, _, xs) => (if o != ctor_owner(b) then cmp_str(o, ctor_owner(b))
+      else if i != ctor_index(b) then cmp_int(i, ctor_index(b))
+      else compare_seqs(xs, ctor_args(b))),
+    VFun(_) => 0
+  }
+
+def compare_seqs(xs: Seq[Value], ys: Seq[Value]) -> Int =
+  (if xs.len == 0 && ys.len == 0 then 0
+  else if xs.len == 0 then -1
+  else if ys.len == 0 then 1
+  else if compare(xs[0], ys[0]) != 0 then compare(xs[0], ys[0])
+  else compare_seqs(xs.slice(1, xs.len), ys.slice(1, ys.len)))
+
+def set_add(xs: Seq[Value], v: Value) -> Seq[Value] =
+  (if xs.len == 0 then [v]
+  else if compare(v, xs[0]) < 0 then [v] ++ xs
+  else if compare(v, xs[0]) == 0 then xs
+  else [xs[0]] ++ set_add(xs.slice(1, xs.len), v))
+
+def set_from(xs: Seq[Value]) -> Seq[Value] =
+  if xs.len == 0 then [] else set_add(set_from(xs.slice(0, xs.len - 1)), xs[xs.len - 1])
+
+def map_put(es: Seq[Entry], k: Value, v: Value) -> Seq[Entry] =
+  (if es.len == 0 then [Entry { key: k, value: v }]
+  else if compare(k, es[0].key) < 0 then [Entry { key: k, value: v }] ++ es
+  else if compare(k, es[0].key) == 0 then [Entry { key: k, value: v }] ++ es.slice(1, es.len)
+  else [es[0]] ++ map_put(es.slice(1, es.len), k, v))
+
+def map_get(es: Seq[Entry], k: Value) -> Option[Value] = es.filter(e => e.key == k).map(e => e.value).get(0)
+
+def type_text(t: TypeRef) -> String =
+  t.name ++ (if t.args.len == 0 then "" else "[" ++ join_sep(t.args.map(a => type_text(a)), ", ") ++ "]")
+
+def show(v: Value) -> String =
+  match v {
+    VBool(b) => (if b then "true" else "false"),
+    VInt(n) => int_text(n),
+    VStr(s) => quote(s),
+    VSeq(xs) => "[" ++ join_sep(xs.map(x => show(x)), ", ") ++ "]",
+    VSet(xs) => "{" ++ join_sep(xs.map(x => show(x)), ", ") ++ "}",
+    VMap(es) => "{" ++ join_sep(es.map(e => show(e.key) ++ ": " ++ show(e.value)), ", ") ++ "}",
+    VRecord(n, fs) => n ++ " { " ++ join_sep(fs.map(f => f.name ++ ": " ++ show(f.value)), ", ") ++ " }",
+    VCtor(_, _, n, xs) => (if xs.len == 0 then n else n ++ "(" ++ join_sep(xs.map(x => show(x)), ", ") ++ ")"),
+    VFun(_) => "<function>"
+  }
+
+def flat(xss: Seq[Seq[String]]) -> Seq[String] =
+  if xss.len == 0 then [] else xss[0] ++ flat(xss.slice(1, xss.len))
+
+def first_duplicate(xs: Seq[String]) -> Option[String] = dup_from(xs, 0)
+
+def dup_from(xs: Seq[String], i: Nat) -> Option[String] =
+  (if i >= xs.len then None
+  else if xs.slice(0, i).contains(xs[i]) then Some(xs[i])
+  else dup_from(xs, i + 1))
+
+def first_some(xs: Seq[Option[StaticError]]) -> Option[StaticError] =
+  (if xs.len == 0 then None
+  else if xs[0].is_some then xs[0]
+  else first_some(xs.slice(1, xs.len)))
+
+def type_names(i: Item) -> Seq[String] =
+  match i { ITypeAlias(n, _, _) => [n], IRecord(n, _, _) => [n], IEnum(n, _) => [n], _ => [] }
+
+def ctor_names(i: Item) -> Seq[String] = match i { IEnum(_, vs) => vs.map(v => v.name), _ => [] }
+
+def value_names(i: Item) -> Seq[String] =
+  match i {
+    IConst(n, _, _) => [n],
+    IDef(n, _, _, _) => [n],
+    IOp(_, n, _, _, _, _) => [n],
+    IState(_, vs) => vs.map(v => v.name),
+    _ => []
+  }
+
+def invariant_names(i: Item) -> Seq[String] = match i { IInvariant(v) => [v.name], _ => [] }
+
+def example_names(i: Item) -> Seq[String] = match i { IExample(n, _) => [n], _ => [] }
+
+def state_names(m: Module) -> Seq[String] = flat(m.items.map(i => match i { IState(_, vs) => vs.map(v => v.name), _ => [] }))
+
+def type_arity(n: String) -> Nat =
+  match n { "Seq" => 1, "Set" => 1, "Option" => 1, "Map" => 2, "Result" => 2, _ => 0 }
+
+def check_type(types: Seq[String], t: TypeRef) -> Option[StaticError] =
+  (if !types.contains(t.name) then Some(UnknownType(t.name))
+  else if type_arity(t.name) != t.args.len then Some(TypeArity(t.name))
+  else first_some(t.args.map(a => check_type(types, a))))
+
+def dup_error(owner: String, xs: Seq[String]) -> Option[StaticError] =
+  first_duplicate(xs).map(x => DuplicateName(owner ++ "." ++ x))
+
+def item_shape_error(types: Seq[String], i: Item) -> Option[StaticError] =
+  match i {
+    ITypeAlias(_, t, _) => check_type(types, t),
+    IRecord(n, fs, invs) => first_some([dup_error(n, fs.map(f => f.name) ++ invs.map(v => v.name))] ++ fs.map(f => check_type(types, f.ty))),
+    IEnum(_, vs) => first_some(vs.map(v => first_some(v.payload.map(t => check_type(types, t))))),
+    IConst(_, t, _) => check_type(types, t),
+    IDef(n, ps, t, _) => first_some([dup_error(n, ps.map(q => q.name)), check_type(types, t)] ++ ps.map(q => check_type(types, q.ty))),
+    IState(_, vs) => first_some(vs.map(v => check_type(types, v.ty))),
+    IOp(_, n, ps, t, _, _) => first_some([dup_error(n, ps.map(q => q.name)), check_type(types, t)] ++ ps.map(q => check_type(types, q.ty))),
+    _ => None
+  }
+
+def assigned(b: Body) -> Seq[String] =
+  match b {
+    Block(ss, _) => flat(ss.map(s => match s { SAssign(x, _) => [x], _ => [] })),
+    Inline(_) => []
+  }
+
+def arm_assign_error(vars: Seq[String], k: OpKind, n: String, xs: Seq[String]) -> Option[StaticError] =
+  (if k == QueryOp && xs.len > 0 then Some(AssignInQuery(n))
+  else first_some([xs.filter(x => !vars.contains(x)).get(0).map(x => AssignToNonState(x)), first_duplicate(xs).map(x => DoubleAssign(x))]))
+
+def item_assign_error(vars: Seq[String], i: Item) -> Option[StaticError] =
+  match i {
+    IOp(k, n, _, _, _, arms) => first_some(arms.map(a => arm_assign_error(vars, k, n, assigned(a.body)))),
+    _ => None
+  }
+
+def static_error(m: Module) -> Option[StaticError] =
+  let types = builtin_types ++ flat(m.items.map(i => type_names(i)))
+  first_some([
+    first_duplicate(types).map(n => DuplicateName(n)),
+    first_duplicate(["None", "Some", "Ok", "Err"] ++ flat(m.items.map(i => ctor_names(i)))).map(n => DuplicateName(n)),
+    first_duplicate(flat(m.items.map(i => value_names(i)))).map(n => DuplicateName(n)),
+    first_duplicate(flat(m.items.map(i => invariant_names(i)))).map(n => DuplicateName(n)),
+    first_duplicate(flat(m.items.map(i => example_names(i)))).map(n => DuplicateName(n)),
+    first_some(m.items.map(i => item_shape_error(types, i))),
+    first_some(m.items.map(i => item_assign_error(state_names(m), i)))
+  ])
+
+def add_ctors(cs: Map[String, CtorInfo], owner: String, vs: Seq[Variant], i: Nat) -> Map[String, CtorInfo] =
+  (if i >= vs.len then cs
+  else add_ctors(cs.put(vs[i].name, CtorInfo { owner, index: i, payload: vs[i].payload }), owner, vs, i + 1))
+
+def add_item(p: Program, it: Item) -> Program =
+  match it {
+    ITypeAlias(n, t, r) => Program { ..p, types: p.types.put(n, AliasType(t, r)) },
+    IRecord(n, fs, invs) => Program { ..p, types: p.types.put(n, RecordType(fs, invs)) },
+    IEnum(n, vs) => Program { ..p, types: p.types.put(n, EnumType(vs)), ctors: add_ctors(p.ctors, n, vs, 0) },
+    IConst(_, _, _) => p,
+    IDef(n, ps, t, b) => Program { ..p, defs: p.defs.put(n, DefInfo { params: ps, ret: t, body: b }) },
+    IState(_, vs) => Program { ..p, vars: p.vars ++ vs },
+    IOp(k, n, ps, t, lets, arms) => Program { ..p, ops: p.ops.put(n, OpInfo { kind: k, params: ps, ret: t, lets, arms }) },
+    IInvariant(v) => Program { ..p, invariants: p.invariants ++ [v] },
+    IExample(n, ss) => Program { ..p, examples: p.examples ++ [ExampleCase { name: n, stmts: ss }] }
+  }
+
+def add_items(p: Program, items: Seq[Item], i: Nat) -> Program =
+  if i >= items.len then p else add_items(add_item(p, items[i]), items, i + 1)
+
+def skeleton(m: Module) -> Program =
+  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], examples: [], initial: {} }, m.items, 0)
+
+def load(m: Module) -> Result[Program, StaticError] =
+  match static_error(m) {
+    Some(e) => Err(e),
+    None => load_consts(skeleton(m), m.items, 0)
+  }
+
+def eval_typed(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], t: TypeRef, e: Expr) -> Result[Value, EvalError] =
+  match eval(p, cx, env, st, e) {
+    Ok(o) => coerce(p, t, o.value),
+    Err(x) => Err(x)
+  }
+
+def load_consts(p: Program, items: Seq[Item], i: Nat) -> Result[Program, StaticError] =
+  (if i >= items.len then init_state(p, 0, {})
+  else match items[i] {
+    IConst(n, t, e) => match eval_typed(p, Pure, {}, {}, t, e) {
+      Ok(v) => load_consts(Program { ..p, consts: p.consts.put(n, v) }, items, i + 1),
+      Err(x) => Err(ConstFailed(n, x))
+    },
+    _ => load_consts(p, items, i + 1)
+  })
+
+def init_state(p: Program, i: Nat, st: Map[String, Value]) -> Result[Program, StaticError] =
+  (if i < p.vars.len then
+    (match eval_typed(p, Pure, {}, {}, p.vars[i].ty, p.vars[i].init) {
+      Ok(v) => init_state(p, i + 1, st.put(p.vars[i].name, v)),
+      Err(x) => Err(StateInitFailed(p.vars[i].name, x))
+    })
+  else match failing_invariant(p, st, 0) {
+    Some(n) => Err(InitialInvariantFailed(n)),
+    None => Ok(Program { ..p, initial: st })
+  })
+
+def failing_invariant(p: Program, st: Map[String, Value], i: Nat) -> Option[String] =
+  (if i >= p.invariants.len then None
+  else match eval(p, Read, {}, st, p.invariants[i].expr) {
+    Ok(o) => (if o.value == VBool(true) then failing_invariant(p, st, i + 1) else Some(p.invariants[i].name)),
+    Err(_) => Some(p.invariants[i].name)
+  })
+
+def mismatch(t: TypeRef, v: Value) -> Result[Value, EvalError] = Err(BoundaryFailed(type_text(t), v))
+
+def coerce(p: Program, t: TypeRef, v: Value) -> Result[Value, EvalError] =
+  match t.name {
+    "_" => (if plain(v) then Ok(v) else Err(FunctionValue)),
+    "Int" => (match v { VInt(_) => Ok(v), _ => mismatch(t, v) }),
+    "Nat" => (match v { VInt(n) => (if n >= 0 then Ok(v) else mismatch(t, v)), _ => mismatch(t, v) }),
+    "Bool" => (match v { VBool(_) => Ok(v), _ => mismatch(t, v) }),
+    "String" => (match v { VStr(_) => Ok(v), _ => mismatch(t, v) }),
+    "Seq" => (match v {
+      VSeq(xs) => (match coerce_each(p, t.args[0], xs, 0, []) { Ok(ys) => Ok(VSeq(ys)), Err(x) => Err(x) }),
+      _ => mismatch(t, v)
+    }),
+    "Set" => (match v {
+      VSet(xs) => (match coerce_each(p, t.args[0], xs, 0, []) { Ok(ys) => Ok(VSet(set_from(ys))), Err(x) => Err(x) }),
+      VMap(es) => (if es.len == 0 then Ok(VSet([])) else mismatch(t, v)),
+      _ => mismatch(t, v)
+    }),
+    "Map" => (match v { VMap(es) => coerce_entries(p, t.args[0], t.args[1], es, 0, []), _ => mismatch(t, v) }),
+    "Option" => coerce_ctor(p, t, v, "Option", [[], [t.args[0]]]),
+    "Result" => coerce_ctor(p, t, v, "Result", [[t.args[0]], [t.args[1]]]),
+    _ => coerce_user(p, t, v)
+  }
+
+def coerce_each(p: Program, t: TypeRef, xs: Seq[Value], i: Nat, acc: Seq[Value]) -> Result[Seq[Value], EvalError] =
+  (if i >= xs.len then Ok(acc)
+  else match coerce(p, t, xs[i]) {
+    Ok(y) => coerce_each(p, t, xs, i + 1, acc ++ [y]),
+    Err(x) => Err(x)
+  })
+
+def coerce_all(p: Program, ts: Seq[TypeRef], xs: Seq[Value], i: Nat, acc: Seq[Value]) -> Result[Seq[Value], EvalError] =
+  (if i >= xs.len then Ok(acc)
+  else match coerce(p, ts[i], xs[i]) {
+    Ok(y) => coerce_all(p, ts, xs, i + 1, acc ++ [y]),
+    Err(x) => Err(x)
+  })
+
+def coerce_entries(p: Program, kt: TypeRef, vt: TypeRef, es: Seq[Entry], i: Nat, acc: Seq[Entry]) -> Result[Value, EvalError] =
+  (if i >= es.len then Ok(VMap(acc))
+  else match coerce(p, kt, es[i].key) {
+    Ok(k) => (match coerce(p, vt, es[i].value) {
+      Ok(v) => coerce_entries(p, kt, vt, es, i + 1, map_put(acc, k, v)),
+      Err(x) => Err(x)
+    }),
+    Err(x) => Err(x)
+  })
+
+def coerce_ctor(p: Program, t: TypeRef, v: Value, owner: String, payloads: Seq[Seq[TypeRef]]) -> Result[Value, EvalError] =
+  match v {
+    VCtor(o, i, n, xs) => (if o != owner then mismatch(t, v) else match coerce_all(p, payloads[i], xs, 0, []) {
+      Ok(ys) => Ok(VCtor(o, i, n, ys)),
+      Err(x) => Err(x)
+    }),
+    _ => mismatch(t, v)
+  }
+
+def coerce_user(p: Program, t: TypeRef, v: Value) -> Result[Value, EvalError] =
+  match p.types.get(t.name) {
+    Some(AliasType(base, refine)) => (match coerce(p, base, v) {
+      Ok(b) => refine_check(p, t.name, refine, b),
+      Err(x) => Err(x)
+    }),
+    Some(RecordType(_, _)) => (match v { VRecord(n, _) => (if n == t.name then Ok(v) else mismatch(t, v)), _ => mismatch(t, v) }),
+    Some(EnumType(_)) => (match v { VCtor(o, _, _, _) => (if o == t.name then Ok(v) else mismatch(t, v)), _ => mismatch(t, v) }),
+    None => mismatch(t, v)
+  }
+
+def refine_check(p: Program, n: String, refine: Option[Expr], v: Value) -> Result[Value, EvalError] =
+  match refine {
+    None => Ok(v),
+    Some(r) => (match eval(p, Pure, {}.put("self", v), {}, r) {
+      Ok(o) => (if o.value == VBool(true) then Ok(v) else Err(RefinementFailed(n, v))),
+      Err(x) => Err(x)
+    })
+  }
+
+def eval(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], e: Expr) -> Result[Out, EvalError] =
+  match e {
+    EInt(n) => ok(VInt(n), st),
+    EStr(s) => ok(VStr(s), st),
+    EBool(b) => ok(VBool(b), st),
+    EEmpty => ok(VMap([]), st),
+    EVar(n) => lookup(p, cx, env, st, n),
+    EParen(x) => eval(p, cx, env, st, x),
+    EUnary(op, x) => (match eval(p, cx, env, st, x) {
+      Ok(o) => with_state(unary(op, o.value), o.st),
+      Err(err) => Err(err)
+    }),
+    EBinary(op, l, r) => (if op == "&&" || op == "||" || op == "==>" then eval_logic(p, cx, env, st, op, l, r)
+      else match eval(p, cx, env, st, l) {
+        Ok(a) => (match eval(p, cx, env, a.st, r) {
+          Ok(b) => with_state(binop(op, a.value, b.value), b.st),
+          Err(err) => Err(err)
+        }),
+        Err(err) => Err(err)
+      }),
+    EIf(c, a, b) => (match eval(p, cx, env, st, c) {
+      Ok(o) => (match o.value {
+        VBool(true) => eval(p, cx, env, o.st, a),
+        VBool(false) => eval(p, cx, env, o.st, b),
+        _ => Err(TypeMismatch("if"))
+      }),
+      Err(err) => Err(err)
+    }),
+    EMatch(s, arms) => (match eval(p, cx, env, st, s) {
+      Ok(o) => match_arms(p, cx, env, o.st, o.value, arms),
+      Err(err) => Err(err)
+    }),
+    ELambda(ps, b) => ok(VFun(Closure { params: ps, body: b, env, st, ctx: (if cx == Stepping then Read else cx) }), st),
+    ECall(f, args) => eval_call(p, cx, env, st, f, args),
+    EField(t, m) => (match eval(p, cx, env, st, t) {
+      Ok(o) => with_state(field_or_method(p, o.value, m), o.st),
+      Err(err) => Err(err)
+    }),
+    EIndex(t, k) => (match eval(p, cx, env, st, t) {
+      Ok(a) => (match eval(p, cx, env, a.st, k) {
+        Ok(b) => with_state(index_value(a.value, b.value), b.st),
+        Err(err) => Err(err)
+      }),
+      Err(err) => Err(err)
+    }),
+    ERecord(n, base, fs) => eval_record(p, cx, env, st, n, base, fs),
+    ESeq(xs) => (match eval_list(p, cx, env, st, xs, 0, []) { Ok(l) => collection(l, false), Err(err) => Err(err) }),
+    ESet(xs) => (match eval_list(p, cx, env, st, xs, 0, []) { Ok(l) => collection(l, true), Err(err) => Err(err) })
+  }
+
+def eval_list(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], xs: Seq[Expr], i: Nat, acc: Seq[Value]) -> Result[ListOut, EvalError] =
+  (if i >= xs.len then Ok(ListOut { values: acc, st })
+  else match eval(p, cx, env, st, xs[i]) {
+    Ok(o) => eval_list(p, cx, env, o.st, xs, i + 1, acc ++ [o.value]),
+    Err(err) => Err(err)
+  })
+
+def collection(l: ListOut, set: Bool) -> Result[Out, EvalError] =
+  (if !l.values.all(v => plain(v)) then Err(FunctionValue)
+  else ok(if set then VSet(set_from(l.values)) else VSeq(l.values), l.st))
+
+def eval_logic(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], op: String, l: Expr, r: Expr) -> Result[Out, EvalError] =
+  match eval(p, cx, env, st, l) {
+    Ok(a) => (match a.value {
+      VBool(x) => (if op == "&&" && !x then ok(VBool(false), a.st)
+        else if op == "||" && x then ok(VBool(true), a.st)
+        else if op == "==>" && !x then ok(VBool(true), a.st)
+        else match eval(p, cx, env, a.st, r) {
+          Ok(b) => (match b.value { VBool(y) => ok(VBool(y), b.st), _ => Err(TypeMismatch(op)) }),
+          Err(err) => Err(err)
+        }),
+      _ => Err(TypeMismatch(op))
+    }),
+    Err(err) => Err(err)
+  }
+
+def lookup(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], n: String) -> Result[Out, EvalError] =
+  (if n in env then ok(env.get(n).unwrap(), st)
+  else if strip_prime(n) != n then Err(UnassignedPrime(strip_prime(n)))
+  else if cx != Pure && n in st then ok(st.get(n).unwrap(), st)
+  else if n in p.consts then ok(p.consts.get(n).unwrap(), st)
+  else if n in p.ctors then (if p.ctors.get(n).unwrap().payload.len == 0 then ok(VCtor(p.ctors.get(n).unwrap().owner, p.ctors.get(n).unwrap().index, n, []), st) else Err(ArityError(n)))
+  else if n in p.defs || n in p.ops then Err(ArityError(n))
+  else if cx == Pure && p.vars.any(v => v.name == n) then Err(ContextError(n))
+  else Err(NameError(n)))
+
+def bind_pattern(pat: Pattern, v: Value) -> Option[Seq[FieldValue]] =
+  match pat {
+    PWild => Some([]),
+    PBind(n) => Some([FieldValue { name: n, value: v }]),
+    PInt(n) => (if v == VInt(n) then Some([]) else None),
+    PStr(s) => (if v == VStr(s) then Some([]) else None),
+    PBool(b) => (if v == VBool(b) then Some([]) else None),
+    PCtor(n, ps) => (match v {
+      VCtor(_, _, m, xs) => (if m == n && xs.len == ps.len then bind_list(ps, xs, 0, []) else None),
+      _ => None
+    })
+  }
+
+def bind_list(ps: Seq[Pattern], xs: Seq[Value], i: Nat, acc: Seq[FieldValue]) -> Option[Seq[FieldValue]] =
+  (if i >= ps.len then Some(acc)
+  else match bind_pattern(ps[i], xs[i]) {
+    Some(bs) => bind_list(ps, xs, i + 1, acc ++ bs),
+    None => None
+  })
+
+def bind_all(env: Map[String, Value], bs: Seq[FieldValue]) -> Map[String, Value] =
+  if bs.len == 0 then env else bind_all(env.put(bs[0].name, bs[0].value), bs.slice(1, bs.len))
+
+def match_arms(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], v: Value, arms: Seq[MatchArm]) -> Result[Out, EvalError] =
+  (if arms.len == 0 then Err(NoMatch(v))
+  else match bind_pattern(arms[0].pattern, v) {
+    Some(bs) => eval(p, cx, bind_all(env, bs), st, arms[0].body),
+    None => match_arms(p, cx, env, st, v, arms.slice(1, arms.len))
+  })
+
+def unary(op: String, v: Value) -> Result[Value, EvalError] =
+  match v {
+    VInt(n) => (if op == "-" then Ok(VInt(-n)) else Err(TypeMismatch(op))),
+    VBool(b) => (if op == "!" then Ok(VBool(!b)) else Err(TypeMismatch(op))),
+    _ => Err(TypeMismatch(op))
+  }
+
+def binop(op: String, a: Value, b: Value) -> Result[Value, EvalError] =
+  (if !plain(a) || !plain(b) then Err(FunctionValue)
+  else match op {
+    "==" => Ok(VBool(a == b)),
+    "!=" => Ok(VBool(a != b)),
+    "in" => member(a, b, op),
+    "!in" => (match member(a, b, op) { Ok(VBool(x)) => Ok(VBool(!x)), other => other }),
+    "++" => (match a {
+      VSeq(xs) => (match b { VSeq(ys) => Ok(VSeq(xs ++ ys)), _ => Err(TypeMismatch(op)) }),
+      VStr(x) => (match b { VStr(y) => Ok(VStr(x ++ y)), _ => Err(TypeMismatch(op)) }),
+      _ => Err(TypeMismatch(op))
+    }),
+    _ => (match a {
+      VInt(x) => (match b { VInt(y) => int_op(op, x, y), _ => Err(TypeMismatch(op)) }),
+      VStr(x) => (match b { VStr(y) => str_op(op, x, y), _ => Err(TypeMismatch(op)) }),
+      _ => Err(TypeMismatch(op))
+    })
+  })
+
+def member(x: Value, coll: Value, op: String) -> Result[Value, EvalError] =
+  match coll {
+    VSeq(xs) => Ok(VBool(xs.contains(x))),
+    VSet(xs) => Ok(VBool(xs.contains(x))),
+    VMap(es) => Ok(VBool(map_get(es, x).is_some)),
+    _ => Err(TypeMismatch(op))
+  }
+
+def int_op(op: String, x: Int, y: Int) -> Result[Value, EvalError] =
+  match op {
+    "+" => Ok(VInt(x + y)),
+    "-" => Ok(VInt(x - y)),
+    "*" => Ok(VInt(x * y)),
+    "/" => (if y == 0 then Err(DivByZero) else Ok(VInt(x / y))),
+    "%" => (if y == 0 then Err(DivByZero) else Ok(VInt(x % y))),
+    "<" => Ok(VBool(x < y)),
+    "<=" => Ok(VBool(x <= y)),
+    ">" => Ok(VBool(x > y)),
+    ">=" => Ok(VBool(x >= y)),
+    _ => Err(TypeMismatch(op))
+  }
+
+def str_op(op: String, x: String, y: String) -> Result[Value, EvalError] =
+  match op {
+    "<" => Ok(VBool(x < y)),
+    "<=" => Ok(VBool(x <= y)),
+    ">" => Ok(VBool(x > y)),
+    ">=" => Ok(VBool(x >= y)),
+    _ => Err(TypeMismatch(op))
+  }
+
+def index_value(v: Value, k: Value) -> Result[Value, EvalError] =
+  match v {
+    VSeq(xs) => (match k {
+      VInt(i) => (if 0 <= i && i < xs.len then Ok(xs[i]) else Err(IndexOutOfRange(i))),
+      _ => Err(TypeMismatch("[]"))
+    }),
+    VMap(es) => (match map_get(es, k) { Some(x) => Ok(x), None => Err(MissingKey(k)) }),
+    _ => Err(TypeMismatch("[]"))
+  }
+
+def field_or_method(p: Program, v: Value, m: String) -> Result[Value, EvalError] =
+  match v {
+    VRecord(_, fs) => (match fs.filter(f => f.name == m).get(0) { Some(f) => Ok(f.value), None => Err(FieldError(m)) }),
+    _ => call_method(p, v, m, [])
+  }
+
+def eval_args(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], args: Seq[Arg]) -> Result[Args, EvalError] =
+  match eval_list(p, cx, env, st, args.map(a => a.value), 0, []) {
+    Ok(l) => Ok(Args { values: l.values, names: args.map(a => a.name.get_or("")), named: args.len > 0 && args[0].name.is_some, st: l.st }),
+    Err(err) => Err(err)
+  }
+
+def eval_call(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], f: Expr, args: Seq[Arg]) -> Result[Out, EvalError] =
+  match f {
+    EField(t, m) => (match eval(p, cx, env, st, t) {
+      Ok(o) => (match eval_args(p, cx, env, o.st, args) {
+        Ok(a) => (if a.named then Err(ArityError(m)) else with_state(call_method(p, o.value, m, a.values), a.st)),
+        Err(err) => Err(err)
+      }),
+      Err(err) => Err(err)
+    }),
+    EVar(n) => (match eval_args(p, cx, env, st, args) {
+      Ok(a) => call_named(p, cx, env, n, a),
+      Err(err) => Err(err)
+    }),
+    _ => (match eval(p, cx, env, st, f) {
+      Ok(o) => (match eval_args(p, cx, env, o.st, args) {
+        Ok(a) => apply_value(p, o.value, "call", a),
+        Err(err) => Err(err)
+      }),
+      Err(err) => Err(err)
+    })
+  }
+
+def call_named(p: Program, cx: Ctx, env: Map[String, Value], n: String, a: Args) -> Result[Out, EvalError] =
+  (if n in env then apply_value(p, env.get(n).unwrap(), n, a)
+  else if n in p.defs then call_def(p, n, p.defs.get(n).unwrap(), a)
+  else if n in p.ops then call_op(p, cx, n, p.ops.get(n).unwrap(), a)
+  else if n in p.ctors then (if a.named then Err(ArityError(n)) else with_state(construct(p, n, p.ctors.get(n).unwrap(), a.values), a.st))
+  else Err(NameError(n)))
+
+def apply_value(p: Program, v: Value, what: String, a: Args) -> Result[Out, EvalError] =
+  match v {
+    VFun(c) => (if a.named then Err(ArityError(what)) else with_state(apply_closure(p, c, a.values), a.st)),
+    _ => Err(TypeMismatch(what))
+  }
+
+def bind_names(env: Map[String, Value], ns: Seq[String], vs: Seq[Value], i: Nat) -> Map[String, Value] =
+  if i >= ns.len then env else bind_names(env.put(ns[i], vs[i]), ns, vs, i + 1)
+
+def apply_closure(p: Program, c: Closure, vals: Seq[Value]) -> Result[Value, EvalError] =
+  (if vals.len != c.params.len then Err(ArityError("lambda"))
+  else match eval(p, c.ctx, bind_names(c.env, c.params, vals, 0), c.st, c.body) {
+    Ok(o) => Ok(o.value),
+    Err(err) => Err(err)
+  })
+
+def construct(p: Program, n: String, info: CtorInfo, vals: Seq[Value]) -> Result[Value, EvalError] =
+  (if vals.len != info.payload.len then Err(ArityError(n))
+  else match coerce_all(p, info.payload, vals, 0, []) {
+    Ok(vs) => Ok(VCtor(info.owner, info.index, n, vs)),
+    Err(err) => Err(err)
+  })
+
+def arg_for(ps: Seq[Param], a: Args, i: Nat) -> Value =
+  if a.named then a.values[a.names.index_of(ps[i].name).unwrap()] else a.values[i]
+
+def bind_from(p: Program, ps: Seq[Param], a: Args, i: Nat, env: Map[String, Value]) -> Result[Map[String, Value], EvalError] =
+  (if i >= ps.len then Ok(env)
+  else match coerce(p, ps[i].ty, arg_for(ps, a, i)) {
+    Ok(v) => bind_from(p, ps, a, i + 1, env.put(ps[i].name, v)),
+    Err(err) => Err(err)
+  })
+
+def bind_params(p: Program, what: String, ps: Seq[Param], a: Args) -> Result[Map[String, Value], EvalError] =
+  (if a.values.len != ps.len then Err(ArityError(what))
+  else if a.named && !ps.all(q => a.names.contains(q.name)) then Err(ArityError(what))
+  else bind_from(p, ps, a, 0, {}))
+
+def eval_body(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], b: Body) -> Result[Out, EvalError] =
+  match b {
+    Inline(e) => eval(p, cx, env, st, e),
+    Block(ss, e) => (if ss.len == 0 then eval(p, cx, env, st, e) else match ss[0] {
+      SLet(x, v) => (match eval(p, cx, env, st, v) {
+        Ok(o) => eval_body(p, cx, env.put(x, o.value), o.st, Block(ss.slice(1, ss.len), e)),
+        Err(err) => Err(err)
+      }),
+      _ => eval_body(p, cx, env, st, Block(ss.slice(1, ss.len), e))
+    })
+  }
+
+def call_def(p: Program, n: String, d: DefInfo, a: Args) -> Result[Out, EvalError] =
+  match bind_params(p, n, d.params, a) {
+    Ok(env) => (match eval_body(p, Pure, env, a.st, d.body) {
+      Ok(o) => with_state(coerce(p, d.ret, o.value), a.st),
+      Err(err) => Err(err)
+    }),
+    Err(err) => Err(err)
+  }
+
+def call_op(p: Program, cx: Ctx, n: String, op: OpInfo, a: Args) -> Result[Out, EvalError] =
+  (if op.kind == ActionOp && cx != Stepping then Err(ContextError(n))
+  else if cx == Pure then Err(ContextError(n))
+  else match bind_params(p, n, op.params, a) {
+    Ok(env) => run_op(p, n, op, env, a.st),
+    Err(err) => Err(err)
+  })
+
+def eval_lets(p: Program, env: Map[String, Value], st: Map[String, Value], lets: Seq[Stmt]) -> Result[Map[String, Value], EvalError] =
+  (if lets.len == 0 then Ok(env)
+  else match lets[0] {
+    SLet(x, e) => (match eval(p, Read, env, st, e) {
+      Ok(o) => eval_lets(p, env.put(x, o.value), st, lets.slice(1, lets.len)),
+      Err(err) => Err(err)
+    }),
+    _ => eval_lets(p, env, st, lets.slice(1, lets.len))
+  })
+
+def select_arm(p: Program, n: String, env: Map[String, Value], st: Map[String, Value], arms: Seq[Arm]) -> Result[Body, EvalError] =
+  (if arms.len == 0 then Err(NoArmMatched(n))
+  else match arms[0].guard {
+    None => Ok(arms[0].body),
+    Some(g) => (match eval(p, Read, env, st, g) {
+      Ok(o) => (match o.value {
+        VBool(true) => Ok(arms[0].body),
+        VBool(false) => select_arm(p, n, env, st, arms.slice(1, arms.len)),
+        _ => Err(TypeMismatch("when"))
+      }),
+      Err(err) => Err(err)
+    })
+  })
+
+def run_block(p: Program, env: Map[String, Value], st: Map[String, Value], ss: Seq[Stmt], e: Expr, ups: Seq[FieldValue]) -> Result[ArmResult, EvalError] =
+  (if ss.len == 0 then
+    (match eval(p, Read, env, st, e) {
+      Ok(o) => Ok(ArmResult { value: o.value, updates: ups }),
+      Err(err) => Err(err)
+    })
+  else match ss[0] {
+    SLet(x, v) => (match eval(p, Read, env, st, v) {
+      Ok(o) => run_block(p, env.put(x, o.value), st, ss.slice(1, ss.len), e, ups),
+      Err(err) => Err(err)
+    }),
+    SAssign(x, v) => (match eval(p, Read, env, st, v) {
+      Ok(o) => run_block(p, env.put(x ++ "'", o.value), st, ss.slice(1, ss.len), e, ups ++ [FieldValue { name: x, value: o.value }]),
+      Err(err) => Err(err)
+    }),
+    _ => run_block(p, env, st, ss.slice(1, ss.len), e, ups)
+  })
+
+def run_arm(p: Program, env: Map[String, Value], st: Map[String, Value], b: Body) -> Result[ArmResult, EvalError] =
+  match b {
+    Inline(e) => run_block(p, env, st, [], e, []),
+    Block(ss, e) => run_block(p, env, st, ss, e, [])
+  }
+
+def var_type(p: Program, n: String) -> TypeRef = p.vars.filter(v => v.name == n)[0].ty
+
+def apply_updates(p: Program, st: Map[String, Value], ups: Seq[FieldValue]) -> Result[Map[String, Value], EvalError] =
+  (if ups.len == 0 then Ok(st)
+  else match coerce(p, var_type(p, ups[0].name), ups[0].value) {
+    Ok(v) => apply_updates(p, st.put(ups[0].name, v), ups.slice(1, ups.len)),
+    Err(err) => Err(err)
+  })
+
+def finish_step(p: Program, op: OpInfo, st: Map[String, Value], r: ArmResult) -> Result[Out, EvalError] =
+  match coerce(p, op.ret, r.value) {
+    Ok(v) => (match apply_updates(p, st, r.updates) {
+      Ok(st2) => (if op.kind == QueryOp then ok(v, st) else match failing_invariant(p, st2, 0) {
+        Some(name) => Err(InvariantViolated(name)),
+        None => ok(v, st2)
+      }),
+      Err(err) => Err(err)
+    }),
+    Err(err) => Err(err)
+  }
+
+def run_op(p: Program, n: String, op: OpInfo, env: Map[String, Value], st: Map[String, Value]) -> Result[Out, EvalError] =
+  match eval_lets(p, env, st, op.lets) {
+    Ok(env2) => (match select_arm(p, n, env2, st, op.arms) {
+      Ok(b) => (match run_arm(p, env2, st, b) {
+        Ok(r) => finish_step(p, op, st, r),
+        Err(err) => Err(err)
+      }),
+      Err(err) => Err(err)
+    }),
+    Err(err) => Err(err)
+  }
+
+def eval_record(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], n: String, base: Option[Expr], fs: Seq[FieldInit]) -> Result[Out, EvalError] =
+  match p.types.get(n) {
+    Some(RecordType(decls, invs)) => (match eval_base(p, cx, env, st, n, base) {
+      Ok(b) => (match eval_inits(p, cx, env, b.st, fs, 0, []) {
+        Ok(g) => with_state(build_record(p, n, decls, invs, b.fields, g.fields), g.st),
+        Err(err) => Err(err)
+      }),
+      Err(err) => Err(err)
+    }),
+    Some(_) => Err(TypeMismatch(n)),
+    None => Err(NameError(n))
+  }
+
+def eval_base(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], n: String, base: Option[Expr]) -> Result[FieldsOut, EvalError] =
+  match base {
+    None => Ok(FieldsOut { fields: [], st }),
+    Some(e) => (match eval(p, cx, env, st, e) {
+      Ok(o) => (match o.value {
+        VRecord(m, fields) => (if m == n then Ok(FieldsOut { fields, st: o.st }) else Err(TypeMismatch(n))),
+        _ => Err(TypeMismatch(n))
+      }),
+      Err(err) => Err(err)
+    })
+  }
+
+def eval_inits(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], fs: Seq[FieldInit], i: Nat, acc: Seq[FieldValue]) -> Result[FieldsOut, EvalError] =
+  (if i >= fs.len then Ok(FieldsOut { fields: acc, st })
+  else match eval(p, cx, env, st, fs[i].value.get_or(EVar(fs[i].name))) {
+    Ok(o) => eval_inits(p, cx, env, o.st, fs, i + 1, acc ++ [FieldValue { name: fs[i].name, value: o.value }]),
+    Err(err) => Err(err)
+  })
+
+def field_source(name: String, base: Seq[FieldValue], given: Seq[FieldValue]) -> Option[Value] =
+  given.filter(g => g.name == name).map(g => g.value).get(0).or(base.filter(b => b.name == name).map(b => b.value).get(0))
+
+def fill_fields(p: Program, decls: Seq[FieldDecl], base: Seq[FieldValue], given: Seq[FieldValue], i: Nat, acc: Seq[FieldValue]) -> Result[Seq[FieldValue], EvalError] =
+  (if i >= decls.len then Ok(acc)
+  else match field_source(decls[i].name, base, given) {
+    None => Err(FieldError(decls[i].name)),
+    Some(v) => (match coerce(p, decls[i].ty, v) {
+      Ok(c) => fill_fields(p, decls, base, given, i + 1, acc ++ [FieldValue { name: decls[i].name, value: c }]),
+      Err(err) => Err(err)
+    })
+  })
+
+def check_record(p: Program, n: String, invs: Seq[NamedExpr], fields: Seq[FieldValue], i: Nat) -> Result[Value, EvalError] =
+  (if i >= invs.len then Ok(VRecord(n, fields))
+  else match eval(p, Pure, bind_all({}, fields), {}, invs[i].expr) {
+    Ok(o) => (if o.value == VBool(true) then check_record(p, n, invs, fields, i + 1) else Err(InvariantViolated(n ++ "." ++ invs[i].name))),
+    Err(_) => Err(InvariantViolated(n ++ "." ++ invs[i].name))
+  })
+
+def build_record(p: Program, n: String, decls: Seq[FieldDecl], invs: Seq[NamedExpr], base: Seq[FieldValue], given: Seq[FieldValue]) -> Result[Value, EvalError] =
+  let names = given.map(g => g.name)
+  let unknown = names.filter(x => !decls.any(d => d.name == x))
+  (if first_duplicate(names).is_some then Err(FieldError(first_duplicate(names).unwrap()))
+  else if unknown.len > 0 then Err(FieldError(unknown[0]))
+  else match fill_fields(p, decls, base, given, 0, []) {
+    Ok(fields) => check_record(p, n, invs, fields, 0),
+    Err(err) => Err(err)
+  })
+
+def fun_arg(m: String, args: Seq[Value]) -> Result[Closure, EvalError] =
+  (if args.len != 1 then Err(ArityError(m))
+  else match args[0] { VFun(c) => Ok(c), _ => Err(TypeMismatch(m)) })
+
+def arg_lists(xs: Seq[Value]) -> Seq[Seq[Value]] = xs.map(x => [x])
+
+def quantify(p: Program, c: Closure, calls: Seq[Seq[Value]], m: String, stop_on: Bool, i: Nat) -> Result[Value, EvalError] =
+  (if i >= calls.len then Ok(VBool(!stop_on))
+  else match apply_closure(p, c, calls[i]) {
+    Ok(VBool(b)) => (if b == stop_on then Ok(VBool(stop_on)) else quantify(p, c, calls, m, stop_on, i + 1)),
+    Ok(_) => Err(TypeMismatch(m)),
+    Err(err) => Err(err)
+  })
+
+def mapper(p: Program, c: Closure, calls: Seq[Seq[Value]], i: Nat, acc: Seq[Value]) -> Result[Seq[Value], EvalError] =
+  (if i >= calls.len then Ok(acc)
+  else match apply_closure(p, c, calls[i]) {
+    Ok(v) => (if plain(v) then mapper(p, c, calls, i + 1, acc ++ [v]) else Err(FunctionValue)),
+    Err(err) => Err(err)
+  })
+
+def seq_filter(p: Program, c: Closure, xs: Seq[Value], m: String, i: Nat, acc: Seq[Value]) -> Result[Value, EvalError] =
+  (if i >= xs.len then Ok(VSeq(acc))
+  else match apply_closure(p, c, [xs[i]]) {
+    Ok(VBool(true)) => seq_filter(p, c, xs, m, i + 1, acc ++ [xs[i]]),
+    Ok(VBool(false)) => seq_filter(p, c, xs, m, i + 1, acc),
+    Ok(_) => Err(TypeMismatch(m)),
+    Err(err) => Err(err)
+  })
+
+def with_fun(p: Program, m: String, args: Seq[Value], calls: Seq[Seq[Value]]) -> Result[Value, EvalError] =
+  match fun_arg(m, args) {
+    Ok(c) => (match m {
+      "all" => quantify(p, c, calls, m, false, 0),
+      "any" => quantify(p, c, calls, m, true, 0),
+      _ => (match mapper(p, c, calls, 0, []) { Ok(vs) => Ok(VSeq(vs)), Err(err) => Err(err) })
+    }),
+    Err(err) => Err(err)
+  }
+
+def one_plain(m: String, args: Seq[Value]) -> Option[EvalError] =
+  (if args.len != 1 then Some(ArityError(m)) else if !plain(args[0]) then Some(FunctionValue) else None)
+
+def call_method(p: Program, v: Value, m: String, args: Seq[Value]) -> Result[Value, EvalError] =
+  match v {
+    VSeq(xs) => seq_method(p, xs, m, args),
+    VSet(xs) => set_method(p, xs, m, args),
+    VMap(es) => map_method(p, es, m, args),
+    VStr(s) => str_method(s, m, args),
+    VCtor("Option", _, _, _) => option_method(p, v, m, args),
+    VCtor("Result", _, _, _) => result_method(v, m, args),
+    _ => Err(NoMethod(m))
+  }
+
+def seq_method(p: Program, xs: Seq[Value], m: String, args: Seq[Value]) -> Result[Value, EvalError] =
+  match m {
+    "len" => (if args.len == 0 then Ok(VInt(xs.len)) else Err(ArityError(m))),
+    "get" => (if args.len != 1 then Err(ArityError(m)) else match args[0] {
+      VInt(i) => Ok(if 0 <= i && i < xs.len then some_v(xs[i]) else none_v),
+      _ => Err(TypeMismatch(m))
+    }),
+    "contains" => (match one_plain(m, args) { Some(err) => Err(err), None => Ok(VBool(xs.contains(args[0]))) }),
+    "index_of" => (match one_plain(m, args) {
+      Some(err) => Err(err),
+      None => Ok(match xs.index_of(args[0]) { Some(i) => some_v(VInt(i)), None => none_v })
+    }),
+    "slice" => (if args.len != 2 then Err(ArityError(m)) else match args[0] {
+      VInt(a) => (match args[1] {
+        VInt(b) => (if 0 <= a && a <= b && b <= xs.len then Ok(VSeq(xs.slice(a, b))) else Err(IndexOutOfRange(if a < 0 || a > xs.len then a else b))),
+        _ => Err(TypeMismatch(m))
+      }),
+      _ => Err(TypeMismatch(m))
+    }),
+    "filter" => (match fun_arg(m, args) { Ok(c) => seq_filter(p, c, xs, m, 0, []), Err(err) => Err(err) }),
+    "map" => with_fun(p, m, args, arg_lists(xs)),
+    "all" => with_fun(p, m, args, arg_lists(xs)),
+    "any" => with_fun(p, m, args, arg_lists(xs)),
+    _ => Err(NoMethod(m))
+  }
+
+def set_method(p: Program, xs: Seq[Value], m: String, args: Seq[Value]) -> Result[Value, EvalError] =
+  match m {
+    "len" => (if args.len == 0 then Ok(VInt(xs.len)) else Err(ArityError(m))),
+    "contains" => (match one_plain(m, args) { Some(err) => Err(err), None => Ok(VBool(xs.contains(args[0]))) }),
+    "add" => (match one_plain(m, args) { Some(err) => Err(err), None => Ok(VSet(set_add(xs, args[0]))) }),
+    "remove" => (match one_plain(m, args) { Some(err) => Err(err), None => Ok(VSet(xs.filter(x => x != args[0]))) }),
+    "to_seq" => (if args.len == 0 then Ok(VSeq(xs)) else Err(ArityError(m))),
+    "all" => with_fun(p, m, args, arg_lists(xs)),
+    "any" => with_fun(p, m, args, arg_lists(xs)),
+    _ => Err(NoMethod(m))
+  }
+
+def map_method(p: Program, es: Seq[Entry], m: String, args: Seq[Value]) -> Result[Value, EvalError] =
+  match m {
+    "len" => (if args.len == 0 then Ok(VInt(es.len)) else Err(ArityError(m))),
+    "get" => (match one_plain(m, args) {
+      Some(err) => Err(err),
+      None => Ok(match map_get(es, args[0]) { Some(x) => some_v(x), None => none_v })
+    }),
+    "get_or" => (if args.len != 2 then Err(ArityError(m)) else Ok(map_get(es, args[0]).get_or(args[1]))),
+    "put" => (if args.len != 2 then Err(ArityError(m)) else if !plain(args[0]) || !plain(args[1]) then Err(FunctionValue) else Ok(VMap(map_put(es, args[0], args[1])))),
+    "remove" => (match one_plain(m, args) { Some(err) => Err(err), None => Ok(VMap(es.filter(e => e.key != args[0]))) }),
+    "keys" => (if args.len == 0 then Ok(VSet(es.map(e => e.key))) else Err(ArityError(m))),
+    "values" => (if args.len == 0 then Ok(VSeq(es.map(e => e.value))) else Err(ArityError(m))),
+    "all" => with_fun(p, m, args, es.map(e => [e.key, e.value])),
+    "any" => with_fun(p, m, args, es.map(e => [e.key, e.value])),
+    "map_values" => (match with_fun(p, m, args, es.map(e => [e.value])) {
+      Ok(VSeq(vs)) => Ok(VMap(rebuild(es, vs, 0, []))),
+      other => other
+    }),
+    _ => Err(NoMethod(m))
+  }
+
+def rebuild(es: Seq[Entry], vs: Seq[Value], i: Nat, acc: Seq[Entry]) -> Seq[Entry] =
+  if i >= es.len then acc else rebuild(es, vs, i + 1, acc ++ [Entry { key: es[i].key, value: vs[i] }])
+
+def str_method(s: String, m: String, args: Seq[Value]) -> Result[Value, EvalError] =
+  (if args.len != 0 && (m == "len" || m == "chars") then Err(ArityError(m))
+  else match m {
+    "len" => Ok(VInt(s.len)),
+    "chars" => Ok(VSeq(s.chars.map(c => VStr(c)))),
+    _ => Err(NoMethod(m))
+  })
+
+def option_method(p: Program, v: Value, m: String, args: Seq[Value]) -> Result[Value, EvalError] =
+  let present = ctor_index(v) == 1
+  let inner = (if present then ctor_args(v)[0] else none_v)
+  (if args.len != 0 && ["is_some", "is_none", "unwrap"].contains(m) then Err(ArityError(m))
+  else match m {
+    "is_some" => Ok(VBool(present)),
+    "is_none" => Ok(VBool(!present)),
+    "unwrap" => (if present then Ok(inner) else Err(UnwrapNone)),
+    "get_or" => (if args.len != 1 then Err(ArityError(m)) else Ok(if present then inner else args[0])),
+    "or" => (if args.len != 1 then Err(ArityError(m)) else Ok(if present then v else args[0])),
+    "map" => (if !present then (match fun_arg(m, args) { Ok(_) => Ok(none_v), Err(err) => Err(err) })
+      else match with_fun(p, m, args, [[inner]]) { Ok(VSeq(vs)) => Ok(some_v(vs[0])), other => other }),
+    "all" => (if !present then (match fun_arg(m, args) { Ok(_) => Ok(VBool(true)), Err(err) => Err(err) }) else with_fun(p, m, args, [[inner]])),
+    "any" => (if !present then (match fun_arg(m, args) { Ok(_) => Ok(VBool(false)), Err(err) => Err(err) }) else with_fun(p, m, args, [[inner]])),
+    _ => Err(NoMethod(m))
+  })
+
+def result_method(v: Value, m: String, args: Seq[Value]) -> Result[Value, EvalError] =
+  let good = ctor_index(v) == 0
+  let inner = ctor_args(v)[0]
+  (if args.len != 0 then Err(ArityError(m))
+  else match m {
+    "is_ok" => Ok(VBool(good)),
+    "is_err" => Ok(VBool(!good)),
+    "unwrap" => (if good then Ok(inner) else Err(UnwrapErr(inner))),
+    "ok" => Ok(if good then some_v(inner) else none_v),
+    _ => Err(NoMethod(m))
+  })
+
+record Frame
+  env: Map[String, Value]
+  st: Map[String, Value]
+
+def run_stmts(p: Program, env: Map[String, Value], st: Map[String, Value], ss: Seq[Stmt]) -> Result[Frame, String] =
+  (if ss.len == 0 then Ok(Frame { env, st })
+  else match run_stmt(p, env, st, ss[0]) {
+    Ok(f) => run_stmts(p, f.env, f.st, ss.slice(1, ss.len)),
+    Err(msg) => Err(msg)
+  })
+
+def run_stmt(p: Program, env: Map[String, Value], st: Map[String, Value], s: Stmt) -> Result[Frame, String] =
+  match s {
+    SLet(x, e) => (match eval(p, Stepping, env, st, e) {
+      Ok(o) => Ok(Frame { env: env.put(x, o.value), st: o.st }),
+      Err(err) => Err(error_message(err))
+    }),
+    SCheck(e) => (match eval(p, Stepping, env, st, e) {
+      Ok(o) => (match o.value {
+        VBool(true) => Ok(Frame { env, st: o.st }),
+        VBool(false) => Err("check failed: " ++ render_tokens(emit_expr(e))),
+        _ => Err(error_message(TypeMismatch("check")))
+      }),
+      Err(err) => Err(error_message(err))
+    }),
+    SRepeat(n, body) => (match eval(p, Stepping, env, st, n) {
+      Ok(o) => (match o.value {
+        VInt(k) => (if k >= 0 then repeat_body(p, env, o.st, body, k) else Err(error_message(TypeMismatch("repeat")))),
+        _ => Err(error_message(TypeMismatch("repeat")))
+      }),
+      Err(err) => Err(error_message(err))
+    }),
+    SAssign(x, _) => Err(error_message(ContextError(x ++ "'")))
+  }
+
+def repeat_body(p: Program, env: Map[String, Value], st: Map[String, Value], body: Seq[Stmt], k: Nat) -> Result[Frame, String] =
+  (if k == 0 then Ok(Frame { env, st })
+  else match run_stmts(p, env, st, body) {
+    Ok(f) => repeat_body(p, env, f.st, body, k - 1),
+    Err(msg) => Err(msg)
+  })
+
+record ExampleResult
+  name: String
+  failure: Option[String]
+
+def run_example(p: Program, c: ExampleCase) -> ExampleResult =
+  match run_stmts(p, {}, p.initial, c.stmts) {
+    Ok(_) => ExampleResult { name: c.name, failure: None },
+    Err(msg) => ExampleResult { name: c.name, failure: Some(msg) }
+  }
+
+def error_code(e: EvalError) -> String =
+  match e {
+    NameError(_) => "E401", TypeMismatch(_) => "E402", DivByZero => "E403", MissingKey(_) => "E404",
+    IndexOutOfRange(_) => "E405", UnwrapNone => "E406", UnwrapErr(_) => "E407", NoArmMatched(_) => "E408",
+    NoMatch(_) => "E409", BoundaryFailed(_, _) => "E410", RefinementFailed(_, _) => "E411",
+    InvariantViolated(_) => "E412", FieldError(_) => "E413", ArityError(_) => "E414",
+    ContextError(_) => "E415", UnassignedPrime(_) => "E416", FunctionValue => "E417", NoMethod(_) => "E418"
+  }
+
+def error_text(e: EvalError) -> String =
+  match e {
+    NameError(n) => "unknown name " ++ n,
+    TypeMismatch(op) => "wrong kind of value for " ++ op,
+    DivByZero => "division by zero",
+    MissingKey(k) => "missing key " ++ show(k),
+    IndexOutOfRange(i) => "index out of range: " ++ int_text(i),
+    UnwrapNone => "unwrap of None",
+    UnwrapErr(v) => "unwrap of Err(" ++ show(v) ++ ")",
+    NoArmMatched(n) => "no arm matched in " ++ n,
+    NoMatch(v) => "no pattern matched " ++ show(v),
+    BoundaryFailed(t, v) => "value " ++ show(v) ++ " is not a " ++ t,
+    RefinementFailed(t, v) => "value " ++ show(v) ++ " violates the refinement of " ++ t,
+    InvariantViolated(n) => "invariant " ++ n ++ " violated",
+    FieldError(n) => "bad field " ++ n,
+    ArityError(n) => "wrong arguments for " ++ n,
+    ContextError(n) => n ++ " cannot be used here",
+    UnassignedPrime(n) => n ++ "' read before assignment",
+    FunctionValue => "functions cannot be stored or compared",
+    NoMethod(m) => "no method " ++ m
+  }
+
+def error_message(e: EvalError) -> String = "error[" ++ error_code(e) ++ "] " ++ error_text(e)

@@ -1,0 +1,432 @@
+module ju0.syntax
+  owners ju_core
+  edition 2027
+  verify standard
+
+use ju0.lexer.{Pos, Token, TokenKind, keywords, kinds, lex, is_alpha, is_digit, join, nat_text, quote}
+
+record TypeRef
+  name: String
+  args: Seq[TypeRef]
+
+enum Pattern { PWild, PBind(String), PCtor(String, Seq[Pattern]), PInt(Nat), PStr(String), PBool(Bool) }
+
+enum Expr {
+  EInt(Nat), EStr(String), EBool(Bool), EVar(String),
+  ECall(Expr, Seq[Arg]), EField(Expr, String), EIndex(Expr, Expr),
+  EUnary(String, Expr), EBinary(String, Expr, Expr),
+  ELambda(Seq[String], Expr), EIf(Expr, Expr, Expr), EMatch(Expr, Seq[MatchArm]),
+  ERecord(String, Option[Expr], Seq[FieldInit]),
+  ESeq(Seq[Expr]), ESet(Seq[Expr]), EEmpty, EParen(Expr)
+}
+
+record Arg
+  name: Option[String]
+  value: Expr
+
+record FieldInit
+  name: String
+  value: Option[Expr]
+
+record MatchArm
+  pattern: Pattern
+  body: Expr
+
+enum Stmt { SLet(String, Expr), SAssign(String, Expr), SCheck(Expr), SRepeat(Expr, Seq[Stmt]) }
+
+enum Body { Inline(Expr), Block(Seq[Stmt], Expr) }
+
+record Arm
+  guard: Option[Expr]
+  body: Body
+
+record Param
+  name: String
+  ty: TypeRef
+
+record FieldDecl
+  name: String
+  ty: TypeRef
+
+record NamedExpr
+  name: String
+  expr: Expr
+
+record Variant
+  name: String
+  payload: Seq[TypeRef]
+
+record StateVar
+  name: String
+  ty: TypeRef
+  init: Expr
+
+enum Durability { Volatile, Durable }
+
+enum OpKind { ActionOp, QueryOp }
+
+enum Item {
+  ITypeAlias(String, TypeRef, Option[Expr]),
+  IRecord(String, Seq[FieldDecl], Seq[NamedExpr]),
+  IEnum(String, Seq[Variant]),
+  IConst(String, TypeRef, Expr),
+  IDef(String, Seq[Param], TypeRef, Body),
+  IState(Durability, Seq[StateVar]),
+  IOp(OpKind, String, Seq[Param], TypeRef, Seq[Stmt], Seq[Arm]),
+  IInvariant(NamedExpr),
+  IExample(String, Seq[Stmt])
+}
+
+record Header
+  path: Seq[String]
+  owner_names: Seq[String]
+  edition_year: Option[Nat]
+  verify_level: Option[String]
+
+record Module
+  header: Header
+  items: Seq[Item]
+
+enum Line { LLet(String, Expr), LExpr(Expr) }
+
+record SyntaxError
+  pos: Pos
+  found: TokenKind
+
+def sym(s: String) -> TokenKind = TSym(s)
+
+def kw(s: String) -> TokenKind = TKw(s)
+
+def concat(parts: Seq[Seq[TokenKind]]) -> Seq[TokenKind] =
+  if parts.len == 0 then [] else parts[0] ++ concat(parts.slice(1, parts.len))
+
+def sep(parts: Seq[Seq[TokenKind]], s: String) -> Seq[TokenKind] =
+  (if parts.len == 0 then []
+  else if parts.len == 1 then parts[0]
+  else parts[0] ++ [sym(s)] ++ sep(parts.slice(1, parts.len), s))
+
+def parens(ts: Seq[TokenKind]) -> Seq[TokenKind] = [sym("(")] ++ ts ++ [sym(")")]
+
+def braces(ts: Seq[TokenKind]) -> Seq[TokenKind] = [sym("{")] ++ ts ++ [sym("}")]
+
+def line(ts: Seq[TokenKind]) -> Seq[TokenKind] = ts ++ [TNewline]
+
+def block(lines: Seq[Seq[TokenKind]]) -> Seq[TokenKind] = [TNewline, TIndent] ++ concat(lines) ++ [TDedent]
+
+def bool_word(b: Bool) -> String = if b then "true" else "false"
+
+def emit_type(t: TypeRef) -> Seq[TokenKind] =
+  [TIdent(t.name)] ++ (if t.args.len == 0 then [] else [sym("[")] ++ sep(t.args.map(a => emit_type(a)), ",") ++ [sym("]")])
+
+def emit_pattern(p: Pattern) -> Seq[TokenKind] =
+  match p {
+    PWild => [TIdent("_")],
+    PBind(n) => [TIdent(n)],
+    PCtor(n, ps) => [TIdent(n)] ++ (if ps.len == 0 then [] else parens(sep(ps.map(q => emit_pattern(q)), ","))),
+    PInt(n) => [TInt(n)],
+    PStr(s) => [TStr(s)],
+    PBool(b) => [kw(bool_word(b))]
+  }
+
+def emit_op(op: String) -> Seq[TokenKind] =
+  if op == "in" then [kw("in")] else if op == "!in" then [sym("!"), kw("in")] else [sym(op)]
+
+def emit_arg(a: Arg) -> Seq[TokenKind] =
+  (match a.name { Some(n) => [TIdent(n), sym(":")], None => [] }) ++ emit_expr(a.value)
+
+def emit_field_init(f: FieldInit) -> Seq[TokenKind] =
+  [TIdent(f.name)] ++ (match f.value { Some(v) => [sym(":")] ++ emit_expr(v), None => [] })
+
+def emit_expr(e: Expr) -> Seq[TokenKind] =
+  match e {
+    EInt(n) => [TInt(n)],
+    EStr(s) => [TStr(s)],
+    EBool(b) => [kw(bool_word(b))],
+    EVar(n) => [TIdent(n)],
+    ECall(f, args) => emit_expr(f) ++ parens(sep(args.map(a => emit_arg(a)), ",")),
+    EField(t, n) => emit_expr(t) ++ [sym("."), TIdent(n)],
+    EIndex(t, k) => emit_expr(t) ++ [sym("[")] ++ emit_expr(k) ++ [sym("]")],
+    EUnary(op, x) => [sym(op)] ++ emit_expr(x),
+    EBinary(op, l, r) => emit_expr(l) ++ emit_op(op) ++ emit_expr(r),
+    ELambda(ps, b) => (if ps.len == 1 then [TIdent(ps[0])] else parens(sep(ps.map(q => [TIdent(q)]), ","))) ++ [sym("=>")] ++ emit_expr(b),
+    EIf(c, a, b) => [kw("if")] ++ emit_expr(c) ++ [kw("then")] ++ emit_expr(a) ++ [kw("else")] ++ emit_expr(b),
+    EMatch(s, arms) => [kw("match")] ++ emit_expr(s) ++ braces(sep(arms.map(a => emit_pattern(a.pattern) ++ [sym("=>")] ++ emit_expr(a.body)), ",")),
+    ERecord(n, base, fs) => [TIdent(n)] ++ braces(sep((match base { Some(b) => [[sym("..")] ++ emit_expr(b)], None => [] }) ++ fs.map(f => emit_field_init(f)), ",")),
+    ESeq(xs) => [sym("[")] ++ sep(xs.map(x => emit_expr(x)), ",") ++ [sym("]")],
+    ESet(xs) => braces(sep(xs.map(x => emit_expr(x)), ",")),
+    EEmpty => [sym("{"), sym("}")],
+    EParen(x) => parens(emit_expr(x))
+  }
+
+def emit_stmt(s: Stmt) -> Seq[TokenKind] =
+  match s {
+    SLet(n, e) => line([kw("let"), TIdent(n), sym("=")] ++ emit_expr(e)),
+    SAssign(n, e) => line([TIdent(n ++ "'"), sym("=")] ++ emit_expr(e)),
+    SCheck(e) => line([kw("check")] ++ emit_expr(e)),
+    SRepeat(n, body) => [kw("repeat")] ++ emit_expr(n) ++ block(body.map(b => emit_stmt(b)))
+  }
+
+def emit_body(b: Body) -> Seq[TokenKind] =
+  match b {
+    Inline(e) => line(emit_expr(e)),
+    Block(ss, e) => block(ss.map(s => emit_stmt(s)) ++ [line(emit_expr(e))])
+  }
+
+def emit_arm(a: Arm) -> Seq[TokenKind] =
+  (match a.guard { Some(g) => [kw("when")] ++ emit_expr(g), None => [kw("otherwise")] }) ++ [sym("=>")] ++ emit_body(a.body)
+
+def emit_params(ps: Seq[Param]) -> Seq[TokenKind] =
+  parens(sep(ps.map(q => [TIdent(q.name), sym(":")] ++ emit_type(q.ty)), ","))
+
+def emit_named(word: String, v: NamedExpr) -> Seq[TokenKind] =
+  line([kw(word), TIdent(v.name), sym(":")] ++ emit_expr(v.expr))
+
+def emit_item(i: Item) -> Seq[TokenKind] =
+  match i {
+    ITypeAlias(n, t, r) => line([kw("type"), TIdent(n), sym("=")] ++ emit_type(t) ++ (match r { Some(x) => [kw("where")] ++ emit_expr(x), None => [] })),
+    IRecord(n, fs, invs) => [kw("record"), TIdent(n)] ++ block(fs.map(f => line([TIdent(f.name), sym(":")] ++ emit_type(f.ty))) ++ invs.map(v => emit_named("invariant", v))),
+    IEnum(n, vs) => line([kw("enum"), TIdent(n)] ++ braces(sep(vs.map(v => [TIdent(v.name)] ++ (if v.payload.len == 0 then [] else parens(sep(v.payload.map(t => emit_type(t)), ",")))), ","))),
+    IConst(n, t, e) => line([kw("const"), TIdent(n), sym(":")] ++ emit_type(t) ++ [sym("=")] ++ emit_expr(e)),
+    IDef(n, ps, t, b) => [kw("def"), TIdent(n)] ++ emit_params(ps) ++ [sym("->")] ++ emit_type(t) ++ [sym("=")] ++ emit_body(b),
+    IState(d, vs) => [kw("state"), kw(if d == Volatile then "volatile" else "durable")] ++ block(vs.map(v => line([TIdent(v.name), sym(":")] ++ emit_type(v.ty) ++ [sym("=")] ++ emit_expr(v.init)))),
+    IOp(k, n, ps, t, lets, arms) => [kw(if k == ActionOp then "action" else "query"), TIdent(n)] ++ emit_params(ps) ++ [sym("->")] ++ emit_type(t) ++ block(lets.map(s => emit_stmt(s)) ++ arms.map(a => emit_arm(a))),
+    IInvariant(v) => emit_named("invariant", v),
+    IExample(n, ss) => [kw("example"), TIdent(n)] ++ block(ss.map(s => emit_stmt(s)))
+  }
+
+def emit_header(h: Header) -> Seq[TokenKind] =
+  let attrs = ((if h.owner_names.len == 0 then [] else [line([kw("owners")] ++ h.owner_names.map(o => TIdent(o)))])
+    ++ (match h.edition_year { Some(y) => [line([kw("edition"), TInt(y)])], None => [] })
+    ++ (match h.verify_level { Some(v) => [line([kw("verify"), TIdent(v)])], None => [] }))
+  [kw("module")] ++ sep(h.path.map(x => [TIdent(x)]), ".") ++ (if attrs.len == 0 then [TNewline] else block(attrs))
+
+def emit(m: Module) -> Seq[TokenKind] = emit_header(m.header) ++ concat(m.items.map(i => emit_item(i))) ++ [TEnd]
+
+def emit_line(l: Line) -> Seq[TokenKind] =
+  (match l { LLet(n, e) => [kw("let"), TIdent(n), sym("=")] ++ emit_expr(e), LExpr(e) => emit_expr(e) }) ++ [TNewline, TEnd]
+
+def valid_word(n: String) -> Bool = n.len > 0 && n.chars.all(c => is_alpha(c) || is_digit(c))
+
+def lower(n: String) -> Bool = valid_word(n) && n.chars[0] >= "a" && n.chars[0] <= "z" && !(n in keywords)
+
+def upper(n: String) -> Bool = valid_word(n) && n.chars[0] >= "A" && n.chars[0] <= "Z"
+
+def strip_prime(n: String) -> String =
+  if n.len > 0 && n.chars[n.len - 1] == "'" then join(n.chars.slice(0, n.len - 1)) else n
+
+def binary_prec(op: String) -> Nat =
+  (if op == "==>" then 2
+  else if op == "||" then 3
+  else if op == "&&" then 4
+  else if ["==", "!=", "<", "<=", ">", ">=", "in", "!in"].contains(op) then 5
+  else if ["+", "-", "++"].contains(op) then 6
+  else if ["*", "/", "%"].contains(op) then 7
+  else 0)
+
+def prec(e: Expr) -> Nat =
+  match e {
+    ELambda(_, _) => 1,
+    EIf(_, _, _) => 1,
+    EBinary(op, _, _) => binary_prec(op),
+    EUnary(_, _) => 8,
+    ECall(_, _) => 9,
+    EField(_, _) => 9,
+    EIndex(_, _) => 9,
+    _ => 10
+  }
+
+def ends_upper(e: Expr) -> Bool =
+  let ts = emit_expr(e)
+  match ts[ts.len - 1] { TIdent(n) => upper(n), _ => false }
+
+def binary_ok(op: String, l: Expr, r: Expr) -> Bool =
+  let p = binary_prec(op)
+  (if p == 0 then false
+  else if op == "==>" then prec(l) > p && prec(r) >= p
+  else if p == 5 then prec(l) > p && prec(r) > p
+  else prec(l) >= p && prec(r) > p)
+
+def wf_pattern(p: Pattern) -> Bool =
+  match p {
+    PBind(n) => lower(n),
+    PCtor(n, ps) => upper(n) && ps.all(q => wf_pattern(q)),
+    _ => true
+  }
+
+def wf_args(args: Seq[Arg]) -> Bool =
+  (args.all(a => a.name.is_none) || args.all(a => a.name.any(n => lower(n)))) && args.all(a => wf_expr(a.value))
+
+def wf_expr(e: Expr) -> Bool =
+  match e {
+    EVar(n) => lower(n) || upper(n) || (strip_prime(n) != n && lower(strip_prime(n))),
+    ECall(f, args) => prec(f) >= 9 && wf_expr(f) && wf_args(args),
+    EField(t, n) => prec(t) >= 9 && wf_expr(t) && lower(n),
+    EIndex(t, k) => prec(t) >= 9 && wf_expr(t) && wf_expr(k),
+    EUnary(op, x) => (op == "-" || op == "!") && prec(x) >= 8 && wf_expr(x),
+    EBinary(op, l, r) => binary_ok(op, l, r) && wf_expr(l) && wf_expr(r),
+    ELambda(ps, b) => ps.len >= 1 && ps.all(q => lower(q)) && wf_expr(b),
+    EIf(c, a, b) => wf_expr(c) && wf_expr(a) && wf_expr(b),
+    EMatch(s, arms) => prec(s) >= 2 && !ends_upper(s) && wf_expr(s) && arms.len >= 1 && arms.all(a => wf_pattern(a.pattern) && wf_expr(a.body)),
+    ERecord(n, base, fs) => upper(n) && base.all(b => wf_expr(b)) && fs.all(f => lower(f.name) && f.value.all(v => wf_expr(v))),
+    ESeq(xs) => xs.all(x => wf_expr(x)),
+    ESet(xs) => xs.len >= 1 && xs.all(x => wf_expr(x)),
+    EParen(x) => wf_expr(x),
+    _ => true
+  }
+
+def wf_type(t: TypeRef) -> Bool = upper(t.name) && t.args.all(a => wf_type(a))
+
+def wf_params(ps: Seq[Param]) -> Bool = ps.all(q => lower(q.name) && wf_type(q.ty))
+
+def is_let(s: Stmt) -> Bool = match s { SLet(_, _) => true, _ => false }
+
+def is_assign(s: Stmt) -> Bool = match s { SAssign(_, _) => true, _ => false }
+
+def wf_stmt(s: Stmt) -> Bool =
+  match s {
+    SLet(n, e) => lower(n) && wf_expr(e),
+    SAssign(n, e) => lower(n) && wf_expr(e),
+    SCheck(e) => wf_expr(e),
+    SRepeat(n, body) => wf_expr(n) && body.len >= 1 && body.all(b => wf_example_stmt(b))
+  }
+
+def wf_example_stmt(s: Stmt) -> Bool = !is_assign(s) && wf_stmt(s)
+
+def wf_body(b: Body, assigns: Bool) -> Bool =
+  match b {
+    Inline(e) => wf_expr(e),
+    Block(ss, e) => ss.all(s => (is_let(s) || (assigns && is_assign(s))) && wf_stmt(s)) && wf_expr(e)
+  }
+
+def wf_arms(arms: Seq[Arm]) -> Bool =
+  (arms.len >= 1
+    && arms.slice(0, arms.len - 1).all(a => a.guard.is_some)
+    && arms.all(a => a.guard.all(g => prec(g) >= 2 && wf_expr(g)) && wf_body(a.body, true)))
+
+def wf_item(i: Item) -> Bool =
+  match i {
+    ITypeAlias(n, t, r) => upper(n) && wf_type(t) && r.all(x => wf_expr(x)),
+    IRecord(n, fs, invs) => upper(n) && fs.len >= 1 && fs.all(f => lower(f.name) && wf_type(f.ty)) && invs.all(v => lower(v.name) && wf_expr(v.expr)),
+    IEnum(n, vs) => upper(n) && vs.len >= 1 && vs.all(v => upper(v.name) && v.payload.all(t => wf_type(t))),
+    IConst(n, t, e) => lower(n) && wf_type(t) && wf_expr(e),
+    IDef(n, ps, t, b) => lower(n) && wf_params(ps) && wf_type(t) && wf_body(b, false),
+    IState(_, vs) => vs.len >= 1 && vs.all(v => lower(v.name) && wf_type(v.ty) && wf_expr(v.init)),
+    IOp(_, n, ps, t, lets, arms) => lower(n) && wf_params(ps) && wf_type(t) && lets.all(s => is_let(s) && wf_stmt(s)) && wf_arms(arms),
+    IInvariant(v) => lower(v.name) && wf_expr(v.expr),
+    IExample(n, ss) => lower(n) && ss.len >= 1 && ss.all(s => wf_example_stmt(s))
+  }
+
+def wf_header(h: Header) -> Bool =
+  h.path.len >= 1 && h.path.all(x => lower(x)) && h.owner_names.all(o => lower(o)) && h.verify_level.all(v => lower(v))
+
+def well_formed(m: Module) -> Bool = wf_header(m.header) && m.items.all(i => wf_item(i))
+
+def well_formed_line(l: Line) -> Bool =
+  match l { LLet(n, e) => lower(n) && wf_expr(e), LExpr(e) => wf_expr(e) }
+
+def is_prefix(a: Seq[TokenKind], b: Seq[TokenKind]) -> Bool = a.len <= b.len && b.slice(0, a.len) == a
+
+def viable(ks: Seq[TokenKind]) -> Bool = exists m: Module: well_formed(m) && is_prefix(ks, emit(m))
+
+def viable_line(ks: Seq[TokenKind]) -> Bool = exists l: Line: well_formed_line(l) && is_prefix(ks, emit_line(l))
+
+def longest_viable(ks: Seq[TokenKind]) -> Nat
+  ensures result < ks.len && viable(ks.slice(0, result)) && !viable(ks.slice(0, result + 1))
+
+def longest_viable_line(ks: Seq[TokenKind]) -> Nat
+  ensures result < ks.len && viable_line(ks.slice(0, result)) && !viable_line(ks.slice(0, result + 1))
+
+def error_at(ts: Seq[Token], k: Nat) -> SyntaxError = SyntaxError { pos: ts[k].pos, found: ts[k].kind }
+
+def parse(ts: Seq[Token]) -> Result[Module, SyntaxError]
+  ensures match result {
+    Ok(m) => well_formed(m) && emit(m) == kinds(ts),
+    Err(e) => !(exists m: Module: well_formed(m) && emit(m) == kinds(ts)) && e == error_at(ts, longest_viable(kinds(ts)))
+  }
+
+def parse_line(ts: Seq[Token]) -> Result[Line, SyntaxError]
+  ensures match result {
+    Ok(l) => well_formed_line(l) && emit_line(l) == kinds(ts),
+    Err(e) => !(exists l: Line: well_formed_line(l) && emit_line(l) == kinds(ts)) && e == error_at(ts, longest_viable_line(kinds(ts)))
+  }
+
+theorem emit_is_injective:
+  forall a: Module, b: Module: well_formed(a) && well_formed(b) && emit(a) == emit(b) ==> a == b
+
+theorem emit_line_is_injective:
+  forall a: Line, b: Line: well_formed_line(a) && well_formed_line(b) && emit_line(a) == emit_line(b) ==> a == b
+
+theorem viable_is_prefix_closed:
+  forall ks: Seq[TokenKind], n: Nat: viable(ks) && n <= ks.len ==> viable(ks.slice(0, n))
+
+def token_text(k: TokenKind) -> String =
+  match k {
+    TIdent(n) => n,
+    TKw(w) => w,
+    TInt(n) => nat_text(n),
+    TStr(s) => quote(s),
+    TSym(s) => s,
+    TNewline => "newline",
+    TIndent => "indent",
+    TDedent => "dedent",
+    TEnd => "end of input"
+  }
+
+def is_ident(k: TokenKind) -> Bool = match k { TIdent(_) => true, _ => false }
+
+def glued(a: TokenKind, b: TokenKind) -> Bool =
+  ([TSym(")"), TSym("]"), TSym(","), TSym("."), TSym(":")].contains(b)
+  || [TSym("("), TSym("["), TSym("."), TSym("..")].contains(a)
+  || ((b == TSym("(") || b == TSym("[")) && (is_ident(a) || a == TSym(")") || a == TSym("]"))))
+
+def render_from(ks: Seq[TokenKind], i: Nat) -> String =
+  (if i >= ks.len then ""
+  else if i == 0 then token_text(ks[0]) ++ render_from(ks, 1)
+  else (if glued(ks[i - 1], ks[i]) then "" else " ") ++ token_text(ks[i]) ++ render_from(ks, i + 1))
+
+def render_tokens(ks: Seq[TokenKind]) -> String = render_from(ks, 0)
+
+def items_of(src: String) -> Seq[Item] = parse(lex(src).unwrap()).unwrap().items
+
+const int_type: TypeRef = TypeRef { name: "Int", args: [] }
+
+const bool_type: TypeRef = TypeRef { name: "Bool", args: [] }
+
+example multiplication_binds_tighter
+  check items_of("module m\nconst x: Int = 1 + 2 * 3\n") == [IConst("x", int_type, EBinary("+", EInt(1), EBinary("*", EInt(2), EInt(3))))]
+
+example addition_is_left_associative
+  check items_of("module m\nconst x: Int = 1 - 2 - 3\n") == [IConst("x", int_type, EBinary("-", EBinary("-", EInt(1), EInt(2)), EInt(3)))]
+
+example implication_is_right_associative
+  check items_of("module m\nconst x: Bool = a ==> b ==> c\n") == [IConst("x", bool_type, EBinary("==>", EVar("a"), EBinary("==>", EVar("b"), EVar("c"))))]
+
+example comparisons_do_not_chain
+  check parse(lex("module m\nconst x: Bool = 1 < 2 < 3\n").unwrap()) == Err(SyntaxError { pos: Pos { line: 2, column: 23 }, found: TSym("<") })
+
+example unary_binds_tighter_than_division
+  check items_of("module m\nconst x: Int = -7 / 2\n") == [IConst("x", int_type, EBinary("/", EUnary("-", EInt(7)), EInt(2)))]
+
+example postfix_chains
+  check items_of("module m\nconst x: Int = a.b(1)[2]\n") == [IConst("x", int_type, EIndex(ECall(EField(EVar("a"), "b"), [Arg { name: None, value: EInt(1) }]), EInt(2)))]
+
+example lambdas_reach_right
+  check items_of("module m\nconst x: Bool = xs.all(t => t > 0 && t < 9)\n") == [IConst("x", bool_type, ECall(EField(EVar("xs"), "all"), [Arg { name: None, value: ELambda(["t"], EBinary("&&", EBinary(">", EVar("t"), EInt(0)), EBinary("<", EVar("t"), EInt(9)))) }]))]
+
+example guards_stop_before_arrow
+  check items_of("module m\nquery q(x: Int) -> Int\n  when x > 0 => x\n  otherwise => 0\n") == [IOp(QueryOp, "q", [Param { name: "x", ty: int_type }], int_type, [], [Arm { guard: Some(EBinary(">", EVar("x"), EInt(0))), body: Inline(EVar("x")) }, Arm { guard: None, body: Inline(EInt(0)) }])]
+
+example arm_blocks_hold_assignments
+  check items_of("module m\naction a() -> Int\n  otherwise =>\n    n' = n + 1\n    n'\n") == [IOp(ActionOp, "a", [], int_type, [], [Arm { guard: None, body: Block([SAssign("n", EBinary("+", EVar("n"), EInt(1)))], EVar("n'")) }])]
+
+example headers_keep_attributes
+  check parse(lex("module ju0.demo\n  owners ju_core\n  edition 2027\n").unwrap()).unwrap().header == Header { path: ["ju0", "demo"], owner_names: ["ju_core"], edition_year: Some(2027), verify_level: None }
+
+example examples_are_indented_blocks
+  check items_of("module m\nexample e\n  let x = 1\n  repeat 2\n    check x == 1\n") == [IExample("e", [SLet("x", EInt(1)), SRepeat(EInt(2), [SCheck(EBinary("==", EVar("x"), EInt(1)))])])]
+
+example trailing_operator_is_an_error
+  check parse(lex("module m\nconst x: Int = 1 +\n").unwrap()) == Err(SyntaxError { pos: Pos { line: 2, column: 19 }, found: TNewline })
+
+example rendering_spaces_tokens
+  check render_tokens(emit_expr(EBinary("==", ECall(EVar("inc"), [Arg { name: Some("by"), value: EInt(3) }]), EInt(3)))) == "inc(by: 3) == 3"
