@@ -1,0 +1,33 @@
+module tour
+
+type Pct = Nat where self <= 100
+
+record Bar
+  done: Pct
+  total: Nat
+  invariant within: done <= total
+
+enum Shape { Circle(Nat), Square(Nat) }
+
+def area(s: Shape) -> Nat = match s { Circle(r) => 3 * r * r, Square(w) => w * w }
+
+example arithmetic_floors
+  check -7 / 2 == -4
+  check -7 % 2 == 1
+  check 7 / -2 == -4
+
+example logic_short_circuits
+  check !(false && 1 / 0 == 0)
+  check true || 1 / 0 == 0
+
+example collections_are_ordered
+  check {}.put("b", 2).put("a", 1).values == [1, 2]
+  check {3, 1, 2} == {1, 2, 3}
+
+example records_and_enums
+  let b = Bar { done: 3, total: 10 }
+  check Bar { ..b, done: 4 }.done == 4
+  check [Square(3), Circle(1)].map(s => area(s)) == [9, 3]
+
+example refinement_is_checked
+  check Bar { done: 200, total: 300 }.total == 300

@@ -1,0 +1,4 @@
+$ ju0 check static_error.ju
+exit 2
+--- stderr
+error[E301] duplicate name x

@@ -1,0 +1,88 @@
+module language
+
+record P
+  x: Int
+
+enum E { A, B(Int) }
+
+state volatile
+  n: Nat = 0
+
+action set(v: Nat) -> Nat
+  otherwise =>
+    n' = v
+    n'
+
+action peek() -> Nat
+  otherwise => n'
+
+query pick(v: Int) -> Int
+  when v > 0 => v
+
+def twice(x: Int) -> Int = x * 2
+
+invariant small: n <= 10
+
+example methods
+  check [3, 1, 2].filter(x => x > 1) == [3, 2]
+  check [1, 2, 3].slice(1, 3) == [2, 3]
+  check {1, 2}.add(0).to_seq == [0, 1, 2]
+  check {}.put("a", 1).get("a") == Some(1)
+  check {}.put("a", 1).get_or("b", 7) == 7
+  check "abc".chars == ["a", "b", "c"]
+  check Some(2).map(x => x + 1) == Some(3)
+  check None.get_or(4) == 4
+  check Ok(1).ok == Some(1)
+  check [1, 2].all(x => x > 0) && !{}.put(1, 2).any((k, v) => v > 5)
+  check {}.put(1, 2).map_values(v => v * 10) == {}.put(1, 20)
+  check 2 in [1, 2] && 3 !in {1, 2}
+  check (if 1 < 2 then "a" else "b") == "a"
+
+example state_steps
+  check set(v: 4) == 4
+  check pick(v: 9) == 9
+
+example e401
+  check nope == 1
+
+example e402
+  check 1 + "a" == 1
+
+example e404
+  check {}.put(1, 2)[3] == 0
+
+example e405
+  check [1, 2][5] == 0
+
+example e406
+  check [1].get(3).unwrap == 1
+
+example e407
+  check Err("bad").unwrap == 1
+
+example e408
+  check pick(v: 0) == 0
+
+example e409
+  check match B(1) { A => 0 } == 0
+
+example e410
+  check P { x: "s" }.x == 1
+
+example e412
+  check set(v: 50) == 50
+
+example e413
+  check P { x: 1 }.y == 1
+
+example e414
+  check twice(1, 2) == 0
+
+example e416
+  check peek() == 0
+
+example e417
+  check [x => x] == []
+
+example e418
+  check 1.len == 1

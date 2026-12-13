@@ -1,0 +1,4 @@
+$ ju0 check syntax_error.ju
+exit 2
+--- stderr
+error[E200] 2:19 unexpected newline

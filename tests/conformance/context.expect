@@ -1,0 +1,5 @@
+$ ju0 check context.ju
+exit 1
+--- stdout
+FAIL sneaky_fails: error[E415] bump cannot be used here
+examples: 1, failed: 1

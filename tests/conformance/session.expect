@@ -1,0 +1,9 @@
+$ ju0 run counter.ju < session.in
+exit 0
+--- stdout
+= 2
+x = 2
+= 3
+= 2
+= {1: "x"}
+! error[E401] unknown name foo

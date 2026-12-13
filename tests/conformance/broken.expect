@@ -1,0 +1,6 @@
+$ ju0 check broken.ju
+exit 1
+--- stdout
+FAIL wrong_sum: check failed: 1 + 1 == limit
+FAIL divides: error[E403] division by zero
+examples: 2, failed: 2

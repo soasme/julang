@@ -1,0 +1,9 @@
+module broken
+
+const limit: Nat = 3
+
+example wrong_sum
+  check 1 + 1 == limit
+
+example divides
+  check 7 / 0 == 1

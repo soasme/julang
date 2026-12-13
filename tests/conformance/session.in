@@ -1,0 +1,7 @@
+inc(by: 2)
+let x = get()
+x + 1
+
+inc(by: 20)
+{}.put(1, "x")
+foo

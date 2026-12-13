@@ -1,0 +1,2 @@
+module m
+const x: Int = 1

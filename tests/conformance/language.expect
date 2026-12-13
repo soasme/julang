@@ -1,0 +1,21 @@
+$ ju0 check language.ju
+exit 1
+--- stdout
+ok   methods
+ok   state_steps
+FAIL e401: error[E401] unknown name nope
+FAIL e402: error[E402] wrong kind of value for +
+FAIL e404: error[E404] missing key 3
+FAIL e405: error[E405] index out of range: 5
+FAIL e406: error[E406] unwrap of None
+FAIL e407: error[E407] unwrap of Err("bad")
+FAIL e408: error[E408] no arm matched in pick
+FAIL e409: error[E409] no pattern matched B(1)
+FAIL e410: error[E410] value "s" is not a Int
+FAIL e412: error[E412] invariant small violated
+FAIL e413: error[E413] bad field y
+FAIL e414: error[E414] wrong arguments for twice
+FAIL e416: error[E416] n' read before assignment
+FAIL e417: error[E417] functions cannot be stored or compared
+FAIL e418: error[E418] no method len
+examples: 17, failed: 15

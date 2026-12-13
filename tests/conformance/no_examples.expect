@@ -1,0 +1,4 @@
+$ ju0 check no_examples.ju
+exit 0
+--- stdout
+examples: 0, failed: 0

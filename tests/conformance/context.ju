@@ -1,0 +1,15 @@
+module ctx
+
+state volatile
+  n: Nat = 0
+
+action bump() -> Nat
+  otherwise =>
+    n' = n + 1
+    n'
+
+query sneaky() -> Nat
+  otherwise => bump()
+
+example sneaky_fails
+  check sneaky() == 1

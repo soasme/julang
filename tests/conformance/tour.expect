@@ -1,0 +1,9 @@
+$ ju0 check tour.ju
+exit 1
+--- stdout
+ok   arithmetic_floors
+ok   logic_short_circuits
+ok   collections_are_ordered
+ok   records_and_enums
+FAIL refinement_is_checked: error[E411] value 200 violates the refinement of Pct
+examples: 5, failed: 1

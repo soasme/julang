@@ -1,0 +1,6 @@
+$ ju0 check counter.ju
+exit 0
+--- stdout
+ok   counts_up
+ok   stops_at_ten
+examples: 2, failed: 0

@@ -1,0 +1,4 @@
+$ ju0 check missing.ju
+exit 2
+--- stderr
+error[E001] cannot read missing.ju

@@ -1,0 +1,4 @@
+$ ju0 run counter.ju < session_bad_line.in
+exit 0
+--- stdout
+! error[E108] 1:9 unclosed bracket
