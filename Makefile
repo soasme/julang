@@ -1,7 +1,9 @@
 SPEC = spec/ju0
 PYTHON ?= python3
 CACHE = cache/ju0
-JU0 = $(CACHE)/target/release/ju0
+# a Rust target triple, to build for one; the default is the host
+TARGET ?=
+JU0 = $(CACHE)/target/$(if $(TARGET),$(TARGET)/)release/ju0
 # the cache key: what the entry in $(CACHE) must have been materialized from
 KEY = $(shell $(PYTHON) -c "import glob, hashlib; print(hashlib.sha256(b''.join(open(f, 'rb').read() for f in sorted(glob.glob('$(SPEC)/*.ju')))).hexdigest()[:16])")
 VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' $(CACHE)/Cargo.toml)
@@ -23,7 +25,7 @@ current:
 	@grep -qx "spec $(KEY)" $(CACHE)/receipt || { echo "cache miss: $(SPEC) changed since $(CACHE) was materialized (key $(KEY))"; exit 1; }
 
 build: current
-	cargo build --release --quiet --manifest-path $(CACHE)/Cargo.toml
+	cargo build --release --locked --quiet $(if $(TARGET),--target $(TARGET)) --manifest-path $(CACHE)/Cargo.toml
 
 # the exact outputs the spec requires, against the entry's binary
 conformance: build

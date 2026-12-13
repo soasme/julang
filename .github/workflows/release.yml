@@ -71,11 +71,8 @@ jobs:
           gh release download "$TAG" --pattern 'ju0-*-src.tar.gz' --dir dist
           mkdir cache && tar -xzf dist/ju0-*-src.tar.gz -C cache
 
-      - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }} --manifest-path cache/ju0/Cargo.toml
-
-      - name: Check the binary against the spec
-        run: python scripts/conformance.py cache/ju0/target/${{ matrix.target }}/release/ju0 tests/conformance
+      - name: Build the binary and check it against the spec
+        run: make conformance self differential TARGET=${{ matrix.target }} PYTHON=python
 
       - name: Attach the binary
         run: |

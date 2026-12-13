@@ -12,8 +12,15 @@ jobs:
   check:
     strategy:
       fail-fast: false
+      # every platform a release has a binary for
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -32,8 +39,21 @@ jobs:
         with:
           python-version: "3.13"
 
+      # rustup is missing on some runners, such as Windows on Arm
       - name: Set up Rust
-        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+        run: |
+          if ! command -v rustup > /dev/null; then
+            if [ "$RUNNER_OS" = Windows ]; then
+              curl -sSfL https://static.rust-lang.org/rustup/dist/${{ matrix.target }}/rustup-init.exe -o rustup-init.exe
+              ./rustup-init.exe -y --profile minimal --default-toolchain none
+            else
+              curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            fi
+            export PATH="$HOME/.cargo/bin:$PATH"
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
 
       # the cache entry is not in git: take the one for the spec's key
       - name: Fetch the cache entry
