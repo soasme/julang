@@ -4,7 +4,7 @@ JU0 = $(CACHE)/target/release/ju0
 # the cache key: what the entry in $(CACHE) must have been materialized from
 KEY = $(shell cat $(SPEC)/*.ju | shasum -a 256 | cut -c1-16)
 VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' $(CACHE)/Cargo.toml)
-TARGET = $(shell rustc -vV | sed -n 's/^host: //p')
+PYTHON ?= python3
 
 .PHONY: check key current build conformance release fetch
 
@@ -24,13 +24,12 @@ build: current
 
 # the exact outputs the spec requires, against the entry's binary
 conformance: build
-	python3 scripts/conformance.py $(JU0) tests/conformance
+	$(PYTHON) scripts/conformance.py $(JU0) tests/conformance
 
-# the entry's source and this platform's binary, to attach to a GitHub release
+# the entry's source, to attach to a GitHub release; publishing it builds the binaries
 release: check
 	mkdir -p dist
 	tar -czf dist/ju0-$(VERSION)-src.tar.gz -C cache --exclude target --exclude .git ju0
-	tar -czf dist/ju0-$(VERSION)-$(TARGET).tar.gz -C $(CACHE)/target/release ju0
 
 # the latest release's entry, when there is none here
 fetch:

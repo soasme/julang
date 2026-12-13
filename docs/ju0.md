@@ -42,7 +42,7 @@ The design says the implementation is a cache: you can delete it and regenerate 
 - The spec, the conformance cases and the tooling are in git. The implementation is not.
 - The current implementation is a Rust crate in `cache/ju0/`. Git ignores this folder. The crate's `receipt` file names the spec it was made from, as a key: a hash of `spec/ju0/*.ju`.
 - `make check` refuses a missing or stale entry. If the entry is current, it builds the entry, runs the entry's own tests and lints, and runs the conformance cases in [`tests/conformance/`](../tests/conformance). Each case states a command, an exit code and the exact output, all taken from the spec's examples.
-- A release publishes the cache entry: its source as `ju0-<version>-src.tar.gz` and a binary for each platform. `make fetch` unpacks the latest release's source into `cache/ju0/`.
+- A release publishes the cache entry's source as `ju0-<version>-src.tar.gz`. Publishing it starts a workflow that builds ju0 for Linux, macOS and Windows on x86-64 and Arm64, runs the conformance cases against each binary, and attaches the binaries that pass. `make fetch` unpacks the latest release's source into `cache/ju0/`.
 
 When the spec changes, its key changes, and the entry is stale until someone materializes the spec again and writes the new key into `receipt`. `make key` prints the key.
 

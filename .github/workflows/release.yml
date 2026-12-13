@@ -1,0 +1,87 @@
+name: Release
+
+# a release carries the cache entry's source; this builds it for every
+# platform, checks each binary against the spec, and attaches it
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build, such as v0.1.0
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  binary:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # rustup is missing on some runners, such as Windows on Arm
+      - name: Set up Rust
+        run: |
+          if ! command -v rustup > /dev/null; then
+            if [ "$RUNNER_OS" = Windows ]; then
+              curl -sSfL https://static.rust-lang.org/rustup/dist/${{ matrix.target }}/rustup-init.exe -o rustup-init.exe
+              ./rustup-init.exe -y --profile minimal --default-toolchain none
+            else
+              curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            fi
+            export PATH="$HOME/.cargo/bin:$PATH"
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
+
+      - name: Fetch the cache entry
+        run: |
+          gh release download "$TAG" --pattern 'ju0-*-src.tar.gz' --dir dist
+          mkdir cache && tar -xzf dist/ju0-*-src.tar.gz -C cache
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} --manifest-path cache/ju0/Cargo.toml
+
+      - name: Check the binary against the spec
+        run: python scripts/conformance.py cache/ju0/target/${{ matrix.target }}/release/ju0 tests/conformance
+
+      - name: Attach the binary
+        run: |
+          version=${TAG#v}
+          cd cache/ju0/target/${{ matrix.target }}/release
+          if [ "$RUNNER_OS" = Windows ]; then
+            archive=ju0-$version-${{ matrix.target }}.zip
+            pwsh -Command "Compress-Archive -Path ju0.exe -DestinationPath $archive"
+          else
+            archive=ju0-$version-${{ matrix.target }}.tar.gz
+            tar -czf "$archive" ju0
+          fi
+          gh release upload "$TAG" "$archive" --clobber --repo "$GITHUB_REPOSITORY"

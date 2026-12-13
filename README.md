@@ -49,7 +49,7 @@ JuLang is pre-1.0. The language, the tools and their output may change in any re
 [ju0](docs/ju0.md) is the bootstrap interpreter. It runs a spec's examples and lets you drive its actions line by line. ju0 is itself specified in JuLang, in [`spec/ju0/`](spec/ju0), and this repository treats its own implementation the way the language treats every implementation:
 - The spec is in git. The implementation is not. It is a cache entry in `cache/ju0/`, currently in Rust.
 - `make check` accepts the entry only when its receipt names the current spec and it passes every [conformance case](tests/conformance). Each case gives the exact output, taken from the spec's examples.
-- A release publishes the entry's source and binaries.
+- A release publishes the entry's source, and binaries for Linux, macOS and Windows on x86-64 and Arm64.
 
 ```
 make check    # the entry is current, its own tests pass, and it conforms to the spec

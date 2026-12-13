@@ -48,6 +48,7 @@ by the task and do not require repeated confirmation.
 
 1. Bump the version in `cache/ju0/Cargo.toml`, and add a CHANGELOG.md
    section for it.
-2. `make release` runs `make check` and writes the entry's source and this
-   platform's binary to `dist/`.
-3. Publishing the release on GitHub needs the user's approval.
+2. `make release` runs `make check` and writes the entry's source to `dist/`.
+3. Publishing the release on GitHub needs the user's approval. Attach the
+   source; `.github/workflows/release.yml` then builds, checks and attaches
+   a binary for each platform.
