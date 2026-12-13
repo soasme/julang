@@ -4,15 +4,17 @@ module ju0.cli
   verify standard
 
 use ju0.lexer.{Pos, LexError, LexErrorKind, lex, join, nat_text}
-use ju0.syntax.{SyntaxError, Line, parse, parse_line, token_text}
-use ju0.eval.{Program, StaticError, ExampleResult, Ctx, Value, load, eval, run_example, show, error_message, error_text}
-
-uses fs: Fs, stdin: Stdin
+use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text}
+use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, load, eval, run_check, show, error_message, error_text}
 
 record CliOutput
   exit_code: Nat
   stdout: String
   stderr: String
+
+record Source
+  path: String
+  text: String
 
 def pos_text(p: Pos) -> String = nat_text(p.line) ++ ":" ++ nat_text(p.column)
 
@@ -34,55 +36,83 @@ def lex_text(k: LexErrorKind) -> String =
     UnclosedBracket => "unclosed bracket"
   }
 
-def lex_message(e: LexError) -> String =
-  "error[" ++ lex_code(e.kind) ++ "] " ++ pos_text(e.pos) ++ " " ++ lex_text(e.kind) ++ "\n"
+def lex_message(file: String, e: LexError) -> String =
+  "error[" ++ lex_code(e.kind) ++ "] " ++ file ++ pos_text(e.pos) ++ " " ++ lex_text(e.kind) ++ "\n"
 
-def syntax_message(e: SyntaxError) -> String =
-  "error[E200] " ++ pos_text(e.pos) ++ " unexpected " ++ token_text(e.found) ++ "\n"
+def syntax_message(file: String, e: SyntaxError) -> String =
+  "error[E200] " ++ file ++ pos_text(e.pos) ++ " unexpected " ++ token_text(e.found) ++ "\n"
 
-def static_message(e: StaticError) -> String =
-  (match e {
-    DuplicateName(n) => "error[E301] duplicate name " ++ n,
-    UnknownType(n) => "error[E302] unknown type " ++ n,
-    TypeArity(n) => "error[E303] wrong number of type arguments for " ++ n,
-    AssignInQuery(n) => "error[E304] query " ++ n ++ " assigns state",
-    AssignToNonState(n) => "error[E305] " ++ n ++ " is not a state variable",
-    DoubleAssign(n) => "error[E306] " ++ n ++ " is assigned twice",
-    ConstFailed(n, x) => "error[E307] const " ++ n ++ " failed: " ++ error_text(x),
-    StateInitFailed(n, x) => "error[E308] state " ++ n ++ " failed: " ++ error_text(x),
-    InitialInvariantFailed(n) => "error[E309] invariant " ++ n ++ " fails in the initial state"
-  }) ++ "\n"
+def static_code(e: StaticError) -> String =
+  match e {
+    DuplicateName(_) => "E301", UnknownType(_) => "E302", TypeArity(_) => "E303", AssignInQuery(_) => "E304",
+    AssignToNonState(_) => "E305", DoubleAssign(_) => "E306", ConstFailed(_, _) => "E307", StateInitFailed(_, _) => "E308",
+    InitialInvariantFailed(_) => "E309", UnknownModule(_) => "E310", NotImportable(_, _) => "E311", ModuleCycle(_) => "E312",
+    DuplicateModule(_) => "E313"
+  }
 
-def load_source(src: String) -> Result[Program, String] =
-  match lex(src) {
-    Err(e) => Err(lex_message(e)),
+def static_text(e: StaticError) -> String =
+  match e {
+    DuplicateName(n) => "duplicate name " ++ n,
+    UnknownType(n) => "unknown type " ++ n,
+    TypeArity(n) => "wrong number of type arguments for " ++ n,
+    AssignInQuery(n) => "query " ++ n ++ " assigns state",
+    AssignToNonState(n) => n ++ " is not a state variable",
+    DoubleAssign(n) => n ++ " is assigned twice",
+    ConstFailed(n, x) => "const " ++ n ++ " failed: " ++ error_text(x),
+    StateInitFailed(n, x) => "state " ++ n ++ " failed: " ++ error_text(x),
+    InitialInvariantFailed(n) => "invariant " ++ n ++ " fails in the initial state",
+    UnknownModule(n) => "unknown module " ++ n,
+    NotImportable(m, n) => n ++ " is not a type, const or def of " ++ m,
+    ModuleCycle(n) => "module " ++ n ++ " is in a use cycle",
+    DuplicateModule(n) => "module " ++ n ++ " is given twice"
+  }
+
+def static_message(file: String, e: StaticError) -> String =
+  "error[" ++ static_code(e) ++ "] " ++ file ++ ": " ++ static_text(e) ++ "\n"
+
+def parse_sources(ss: Seq[Source], i: Nat, acc: Seq[Module]) -> Result[Seq[Module], String] =
+  (if i >= ss.len then Ok(acc)
+  else match lex(ss[i].text) {
+    Err(e) => Err(lex_message(ss[i].path ++ ":", e)),
     Ok(ts) => (match parse(ts) {
-      Err(e) => Err(syntax_message(e)),
-      Ok(m) => (match load(m) {
-        Err(e) => Err(static_message(e)),
-        Ok(p) => Ok(p)
-      })
+      Err(e) => Err(syntax_message(ss[i].path ++ ":", e)),
+      Ok(m) => parse_sources(ss, i + 1, acc ++ [m])
+    })
+  })
+
+def load_sources(ss: Seq[Source]) -> Result[Program, String] =
+  match parse_sources(ss, 0, []) {
+    Err(msg) => Err(msg),
+    Ok(ms) => (match load(ms) {
+      Err(e) => Err(static_message(ss[e.index].path, e.error)),
+      Ok(p) => Ok(p)
     })
   }
 
-def result_line(r: ExampleResult) -> String =
-  match r.failure {
-    None => "ok   " ++ r.name ++ "\n",
-    Some(msg) => "FAIL " ++ r.name ++ ": " ++ msg ++ "\n"
+def result_line(r: CheckResult) -> String =
+  match r.outcome {
+    Passed => "ok   " ++ r.name ++ "\n",
+    Failed(msg) => "FAIL " ++ r.name ++ ": " ++ msg ++ "\n",
+    Skipped => "skip " ++ r.name ++ "\n"
   }
 
-def report(rs: Seq[ExampleResult]) -> CliOutput =
-  let failed = rs.filter(r => r.failure.is_some).len
+def is_example(c: Check) -> Bool = match c { CExample(_, _) => true, CTheorem(_) => false }
+
+def is_failure(r: CheckResult) -> Bool = match r.outcome { Failed(_) => true, _ => false }
+
+def report(p: Program) -> CliOutput =
+  let rs = p.checks.map(c => run_check(p, c))
+  let failed = rs.filter(r => is_failure(r)).len
   CliOutput {
     exit_code: (if failed == 0 then 0 else 1),
-    stdout: join(rs.map(r => result_line(r))) ++ "examples: " ++ nat_text(rs.len) ++ ", failed: " ++ nat_text(failed) ++ "\n",
+    stdout: join(rs.map(r => result_line(r))) ++ "examples: " ++ nat_text(p.checks.filter(c => is_example(c)).len) ++ ", failed: " ++ nat_text(failed) ++ "\n",
     stderr: ""
   }
 
-def check_source(src: String) -> CliOutput =
-  match load_source(src) {
+def check_sources(ss: Seq[Source]) -> CliOutput =
+  match load_sources(ss) {
     Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
-    Ok(p) => report(p.examples.map(c => run_example(p, c)))
+    Ok(p) => report(p)
   }
 
 def split_from(cs: Seq[String], i: Nat, cur: String, acc: Seq[String]) -> Seq[String] =
@@ -100,9 +130,9 @@ def session(p: Program, env: Map[String, Value], st: Map[String, Value], ls: Seq
 def session_line(p: Program, env: Map[String, Value], st: Map[String, Value], l: String, rest: Seq[String]) -> String =
   (if is_blank(l) then session(p, env, st, rest)
   else match lex(l) {
-    Err(e) => "! " ++ lex_message(e) ++ session(p, env, st, rest),
+    Err(e) => "! " ++ lex_message("", e) ++ session(p, env, st, rest),
     Ok(ts) => (match parse_line(ts) {
-      Err(e) => "! " ++ syntax_message(e) ++ session(p, env, st, rest),
+      Err(e) => "! " ++ syntax_message("", e) ++ session(p, env, st, rest),
       Ok(LLet(n, x)) => (match eval(p, Stepping, env, st, x) {
         Ok(o) => n ++ " = " ++ show(o.value) ++ "\n" ++ session(p, env.put(n, o.value), o.st, rest),
         Err(err) => "! " ++ error_message(err) ++ "\n" ++ session(p, env, st, rest)
@@ -114,25 +144,13 @@ def session_line(p: Program, env: Map[String, Value], st: Map[String, Value], l:
     })
   })
 
-def run_session(src: String, input: String) -> CliOutput =
-  match load_source(src) {
+def run_session(ss: Seq[Source], input: String) -> CliOutput =
+  match load_sources(ss) {
     Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
     Ok(p) => CliOutput { exit_code: 0, stdout: session(p, {}, p.initial, split_lines(input)), stderr: "" }
   }
 
-surface cli ju0
-  command "check <file>"
-    let src = fs.read_text(file) else exit 2 stderr "error[E001] cannot read " ++ file ++ "\n"
-    call check_source(src)
-    on out => exit out.exit_code stdout out.stdout stderr out.stderr
-
-  command "run <file>"
-    let src = fs.read_text(file) else exit 2 stderr "error[E001] cannot read " ++ file ++ "\n"
-    let input = stdin.read_all()
-    call run_session(src, input)
-    on out => exit out.exit_code stdout out.stdout stderr out.stderr
-
-  otherwise => exit 64 stderr "usage: ju0 check <file> | ju0 run <file>\n"
+def one(path: String, text: String) -> Seq[Source] = [Source { path, text }]
 
 def lines(xs: Seq[String]) -> String = join(xs.map(x => x ++ "\n"))
 
@@ -231,51 +249,117 @@ const context_src: String = lines([
 ])
 
 example passing_examples_exit_zero
-  check check_source(counter_src) == CliOutput {
+  check check_sources(one("counter.ju", counter_src)) == CliOutput {
     exit_code: 0,
     stdout: "ok   counts_up\nok   stops_at_ten\nexamples: 2, failed: 0\n",
     stderr: ""
   }
 
 example language_tour
-  check check_source(tour_src) == CliOutput {
+  check check_sources(one("tour.ju", tour_src)) == CliOutput {
     exit_code: 1,
     stdout: "ok   arithmetic_floors\nok   logic_short_circuits\nok   collections_are_ordered\nok   records_and_enums\nFAIL refinement_is_checked: error[E411] value 200 violates the refinement of Pct\nexamples: 5, failed: 1\n",
     stderr: ""
   }
 
 example failures_name_the_check
-  check check_source(broken_src) == CliOutput {
+  check check_sources(one("broken.ju", broken_src)) == CliOutput {
     exit_code: 1,
     stdout: "FAIL wrong_sum: check failed: 1 + 1 == limit\nFAIL divides: error[E403] division by zero\nexamples: 2, failed: 2\n",
     stderr: ""
   }
 
 example queries_cannot_step
-  check check_source(context_src) == CliOutput {
+  check check_sources(one("context.ju", context_src)) == CliOutput {
     exit_code: 1,
     stdout: "FAIL sneaky_fails: error[E415] bump cannot be used here\nexamples: 1, failed: 1\n",
     stderr: ""
   }
 
 example lex_errors_exit_two
-  check check_source("module m\n# note\n") == CliOutput { exit_code: 2, stdout: "", stderr: "error[E101] 2:1 comments are not allowed\n" }
+  check check_sources(one("m.ju", "module m\n# note\n")) == CliOutput { exit_code: 2, stdout: "", stderr: "error[E101] m.ju:2:1 comments are not allowed\n" }
 
 example syntax_errors_exit_two
-  check check_source("module m\nconst x: Int = 1 +\n") == CliOutput { exit_code: 2, stdout: "", stderr: "error[E200] 2:19 unexpected newline\n" }
+  check check_sources(one("m.ju", "module m\nconst x: Int = 1 +\n")) == CliOutput { exit_code: 2, stdout: "", stderr: "error[E200] m.ju:2:19 unexpected newline\n" }
 
 example static_errors_exit_two
-  check check_source("module m\nconst x: Int = 1\nconst x: Int = 2\n") == CliOutput { exit_code: 2, stdout: "", stderr: "error[E301] duplicate name x\n" }
+  check check_sources(one("m.ju", "module m\nconst x: Int = 1\nconst x: Int = 2\n")) == CliOutput { exit_code: 2, stdout: "", stderr: "error[E301] m.ju: duplicate name x\n" }
 
 example no_examples_is_a_pass
-  check check_source("module m\nconst x: Int = 1\n") == CliOutput { exit_code: 0, stdout: "examples: 0, failed: 0\n", stderr: "" }
+  check check_sources(one("m.ju", "module m\nconst x: Int = 1\n")) == CliOutput { exit_code: 0, stdout: "examples: 0, failed: 0\n", stderr: "" }
 
 example sessions_keep_state
-  check run_session(counter_src, "inc(by: 2)\nlet x = get()\nx + 1\n\ninc(by: 20)\n{}.put(1, \"x\")\nfoo\n") == CliOutput {
+  check run_session(one("counter.ju", counter_src), "inc(by: 2)\nlet x = get()\nx + 1\n\ninc(by: 20)\n{}.put(1, \"x\")\nfoo\n") == CliOutput {
     exit_code: 0,
     stdout: "= 2\nx = 2\n= 3\n= 2\n= {1: \"x\"}\n! error[E401] unknown name foo\n",
     stderr: ""
   }
 
 example sessions_report_bad_lines
-  check run_session(counter_src, "inc(by: \n") == CliOutput { exit_code: 0, stdout: "! error[E108] 1:9 unclosed bracket\n", stderr: "" }
+  check run_session(one("counter.ju", counter_src), "inc(by: \n") == CliOutput { exit_code: 0, stdout: "! error[E108] 1:9 unclosed bracket\n", stderr: "" }
+
+const shapes_src: String = lines([
+  "module geo.shapes",
+  "",
+  "enum Shape { Circle(Nat), Square(Nat) }",
+  "",
+  "def area(s: Shape) -> Nat = match s { Circle(r) => 3 * r * r, Square(w) => w * w }",
+  "",
+  "def unit() -> Shape = Square(1)"
+])
+
+const app_src: String = lines([
+  "module app",
+  "",
+  "use geo.shapes.{Shape, area}",
+  "",
+  "def total(xs: Seq[Shape]) -> Nat = xs.map(s => area(s)).len",
+  "",
+  "example areas_add_up",
+  "  check [Square(2), Circle(1)].map(s => area(s)) == [4, 3]",
+  "",
+  "example other_names_stay_out",
+  "  check unit() == Square(1)"
+])
+
+const declared_src: String = lines([
+  "module declared",
+  "",
+  "def sorted(xs: Seq[Int]) -> Seq[Int]",
+  "  ensures result.len == xs.len",
+  "",
+  "theorem sorted_keeps_length:",
+  "  forall xs: Seq[Int]: sorted(xs).len == xs.len",
+  "",
+  "example declarative_defs_cannot_run",
+  "  check sorted([2, 1]) == [1, 2]",
+  "",
+  "example quantifiers_cannot_run",
+  "  check forall x: Int: x == x"
+])
+
+example modules_use_each_other
+  check check_sources([Source { path: "app.ju", text: app_src }, Source { path: "shapes.ju", text: shapes_src }]) == CliOutput {
+    exit_code: 1,
+    stdout: "ok   areas_add_up\nFAIL other_names_stay_out: error[E401] unknown name unit\nexamples: 2, failed: 1\n",
+    stderr: ""
+  }
+
+example used_modules_must_be_given
+  check check_sources(one("app.ju", app_src)) == CliOutput { exit_code: 2, stdout: "", stderr: "error[E310] app.ju: unknown module geo.shapes\n" }
+
+example only_types_consts_and_defs_are_used
+  check check_sources([Source { path: "m.ju", text: "module m\nuse n.s\n" }, Source { path: "n.ju", text: "module n\nstate volatile\n  s: Nat = 0\n" }]) == CliOutput { exit_code: 2, stdout: "", stderr: "error[E311] m.ju: s is not a type, const or def of n\n" }
+
+example uses_must_not_cycle
+  check check_sources([Source { path: "a.ju", text: "module a\nuse b.x\n" }, Source { path: "b.ju", text: "module b\nuse a.y\nconst x: Int = 1\n" }]) == CliOutput { exit_code: 2, stdout: "", stderr: "error[E312] b.ju: module a is in a use cycle\n" }
+
+example errors_name_their_file
+  check check_sources([Source { path: "app.ju", text: app_src }, Source { path: "shapes.ju", text: "module geo.shapes\nconst x: Int = (" }]) == CliOutput { exit_code: 2, stdout: "", stderr: "error[E108] shapes.ju:2:17 unclosed bracket\n" }
+
+example theorems_are_skipped
+  check check_sources(one("declared.ju", declared_src)) == CliOutput {
+    exit_code: 1,
+    stdout: "skip sorted_keeps_length\nFAIL declarative_defs_cannot_run: error[E419] sorted is declarative; ju0 cannot run it\nFAIL quantifiers_cannot_run: error[E420] ju0 cannot evaluate forall\nexamples: 2, failed: 2\n",
+    stderr: ""
+  }

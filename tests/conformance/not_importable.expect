@@ -1,0 +1,4 @@
+$ ju0 check uses_state.ju has_state.ju
+exit 2
+--- stderr
+error[E311] uses_state.ju: s is not a type, const or def of n

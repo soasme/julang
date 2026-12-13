@@ -26,10 +26,11 @@ record LexError
   pos: Pos
 
 const keywords: Set[String] = {
-  "action", "check", "const", "def", "durable", "edition", "else", "enum",
-  "example", "false", "if", "in", "invariant", "let", "match", "module",
-  "otherwise", "owners", "query", "record", "repeat", "state", "then",
-  "true", "type", "verify", "volatile", "when", "where"
+  "action", "check", "const", "def", "durable", "edition", "else", "ensures",
+  "enum", "example", "exists", "false", "forall", "if", "in", "invariant",
+  "let", "match", "module", "otherwise", "owners", "query", "record", "repeat",
+  "state", "then", "theorem", "true", "type", "use", "verify", "volatile",
+  "when", "where"
 }
 
 const symbols3: Seq[String] = ["==>"]

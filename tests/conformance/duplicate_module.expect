@@ -1,0 +1,4 @@
+$ ju0 check app.ju shapes.ju shapes.ju
+exit 2
+--- stderr
+error[E313] shapes.ju: module geo.shapes is given twice

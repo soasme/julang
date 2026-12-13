@@ -1,0 +1,4 @@
+$ ju0 check app.ju
+exit 2
+--- stderr
+error[E310] app.ju: unknown module geo.shapes

@@ -1,0 +1,4 @@
+$ ju0 check app.ju broken_lib.ju
+exit 2
+--- stderr
+error[E108] broken_lib.ju:2:17 unclosed bracket

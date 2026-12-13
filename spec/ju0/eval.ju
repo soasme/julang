@@ -36,13 +36,14 @@ enum EvalError {
   UnwrapNone, UnwrapErr(Value), NoArmMatched(String), NoMatch(Value),
   BoundaryFailed(String, Value), RefinementFailed(String, Value), InvariantViolated(String),
   FieldError(String), ArityError(String), ContextError(String), UnassignedPrime(String),
-  FunctionValue, NoMethod(String)
+  FunctionValue, NoMethod(String), Declarative(String), Quantifier(String)
 }
 
 enum StaticError {
   DuplicateName(String), UnknownType(String), TypeArity(String),
   AssignInQuery(String), AssignToNonState(String), DoubleAssign(String),
-  ConstFailed(String, EvalError), StateInitFailed(String, EvalError), InitialInvariantFailed(String)
+  ConstFailed(String, EvalError), StateInitFailed(String, EvalError), InitialInvariantFailed(String),
+  UnknownModule(String), NotImportable(String, String), ModuleCycle(String), DuplicateModule(String)
 }
 
 enum TypeInfo { AliasType(TypeRef, Option[Expr]), RecordType(Seq[FieldDecl], Seq[NamedExpr]), EnumType(Seq[Variant]) }
@@ -64,9 +65,7 @@ record OpInfo
   lets: Seq[Stmt]
   arms: Seq[Arm]
 
-record ExampleCase
-  name: String
-  stmts: Seq[Stmt]
+enum Check { CExample(String, Seq[Stmt]), CTheorem(String) }
 
 record Program
   types: Map[String, TypeInfo]
@@ -76,8 +75,11 @@ record Program
   ops: Map[String, OpInfo]
   vars: Seq[StateVar]
   invariants: Seq[NamedExpr]
-  examples: Seq[ExampleCase]
+  checks: Seq[Check]
   initial: Map[String, Value]
+  decls: Set[String]
+  imports: Map[String, String]
+  deps: Map[String, Program]
 
 record Out
   value: Value
@@ -239,12 +241,13 @@ def value_names(i: Item) -> Seq[String] =
     IDef(n, _, _, _) => [n],
     IOp(_, n, _, _, _, _) => [n],
     IState(_, vs) => vs.map(v => v.name),
+    IDeclared(n, _, _, _) => [n],
     _ => []
   }
 
 def invariant_names(i: Item) -> Seq[String] = match i { IInvariant(v) => [v.name], _ => [] }
 
-def example_names(i: Item) -> Seq[String] = match i { IExample(n, _) => [n], _ => [] }
+def check_names(i: Item) -> Seq[String] = match i { IExample(n, _) => [n], ITheorem(n, _) => [n], _ => [] }
 
 def state_names(m: Module) -> Seq[String] = flat(m.items.map(i => match i { IState(_, vs) => vs.map(v => v.name), _ => [] }))
 
@@ -268,6 +271,7 @@ def item_shape_error(types: Seq[String], i: Item) -> Option[StaticError] =
     IDef(n, ps, t, _) => first_some([dup_error(n, ps.map(q => q.name)), check_type(types, t)] ++ ps.map(q => check_type(types, q.ty))),
     IState(_, vs) => first_some(vs.map(v => check_type(types, v.ty))),
     IOp(_, n, ps, t, _, _) => first_some([dup_error(n, ps.map(q => q.name)), check_type(types, t)] ++ ps.map(q => check_type(types, q.ty))),
+    IDeclared(n, ps, t, _) => first_some([dup_error(n, ps.map(q => q.name)), check_type(types, t)] ++ ps.map(q => check_type(types, q.ty))),
     _ => None
   }
 
@@ -287,14 +291,14 @@ def item_assign_error(vars: Seq[String], i: Item) -> Option[StaticError] =
     _ => None
   }
 
-def static_error(m: Module) -> Option[StaticError] =
-  let types = builtin_types ++ flat(m.items.map(i => type_names(i)))
+def static_error(m: Module, im: Imported) -> Option[StaticError] =
+  let types = builtin_types ++ flat(m.items.map(i => type_names(i))) ++ im.types
   first_some([
     first_duplicate(types).map(n => DuplicateName(n)),
-    first_duplicate(["None", "Some", "Ok", "Err"] ++ flat(m.items.map(i => ctor_names(i)))).map(n => DuplicateName(n)),
-    first_duplicate(flat(m.items.map(i => value_names(i)))).map(n => DuplicateName(n)),
+    first_duplicate(["None", "Some", "Ok", "Err"] ++ flat(m.items.map(i => ctor_names(i))) ++ im.ctors).map(n => DuplicateName(n)),
+    first_duplicate(flat(m.items.map(i => value_names(i))) ++ im.values).map(n => DuplicateName(n)),
     first_duplicate(flat(m.items.map(i => invariant_names(i)))).map(n => DuplicateName(n)),
-    first_duplicate(flat(m.items.map(i => example_names(i)))).map(n => DuplicateName(n)),
+    first_duplicate(flat(m.items.map(i => check_names(i)))).map(n => DuplicateName(n)),
     first_some(m.items.map(i => item_shape_error(types, i))),
     first_some(m.items.map(i => item_assign_error(state_names(m), i)))
   ])
@@ -313,19 +317,109 @@ def add_item(p: Program, it: Item) -> Program =
     IState(_, vs) => Program { ..p, vars: p.vars ++ vs },
     IOp(k, n, ps, t, lets, arms) => Program { ..p, ops: p.ops.put(n, OpInfo { kind: k, params: ps, ret: t, lets, arms }) },
     IInvariant(v) => Program { ..p, invariants: p.invariants ++ [v] },
-    IExample(n, ss) => Program { ..p, examples: p.examples ++ [ExampleCase { name: n, stmts: ss }] }
+    IExample(n, ss) => Program { ..p, checks: p.checks ++ [CExample(n, ss)] },
+    IUse(_, _) => p,
+    IDeclared(n, _, _, _) => Program { ..p, decls: p.decls.add(n) },
+    ITheorem(n, _) => Program { ..p, checks: p.checks ++ [CTheorem(n)] }
   }
 
 def add_items(p: Program, items: Seq[Item], i: Nat) -> Program =
   if i >= items.len then p else add_items(add_item(p, items[i]), items, i + 1)
 
 def skeleton(m: Module) -> Program =
-  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], examples: [], initial: {} }, m.items, 0)
+  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {} }, m.items, 0)
 
-def load(m: Module) -> Result[Program, StaticError] =
-  match static_error(m) {
+record ImportName
+  name: String
+  home: String
+
+record Imported
+  types: Seq[String]
+  ctors: Seq[String]
+  values: Seq[String]
+  links: Map[String, String]
+
+record LoadError
+  index: Nat
+  error: StaticError
+
+def module_name(m: Module) -> String = join_sep(m.header.path, ".")
+
+def flat_imports(xss: Seq[Seq[ImportName]]) -> Seq[ImportName] =
+  if xss.len == 0 then [] else xss[0] ++ flat_imports(xss.slice(1, xss.len))
+
+def import_names(m: Module) -> Seq[ImportName] =
+  flat_imports(m.items.map(i => match i { IUse(path, ns) => ns.map(n => ImportName { name: n, home: join_sep(path, ".") }), _ => [] }))
+
+def used_modules(m: Module) -> Seq[String] = flat(m.items.map(i => match i { IUse(path, _) => [join_sep(path, ".")], _ => [] }))
+
+def importable(p: Program, n: String) -> Bool = n in p.types || n in p.consts || n in p.defs || n in p.decls
+
+def enum_ctors(p: Program, n: String) -> Seq[String] = p.ctors.keys.to_seq.filter(c => p.ctors.get(c).unwrap().owner == n)
+
+def link_map(xs: Seq[ImportName], i: Nat, acc: Map[String, String]) -> Map[String, String] =
+  if i >= xs.len then acc else link_map(xs, i + 1, acc.put(xs[i].name, xs[i].home))
+
+def import_error(m: Module, done: Map[String, Program]) -> Option[StaticError] =
+  import_names(m).filter(x => !importable(done.get(x.home).unwrap(), x.name)).get(0).map(x => NotImportable(x.home, x.name))
+
+def imported(m: Module, done: Map[String, Program]) -> Imported =
+  let ns = import_names(m)
+  let ctors = flat_imports(ns.map(x => enum_ctors(done.get(x.home).unwrap(), x.name).map(c => ImportName { name: c, home: x.home })))
+  Imported {
+    types: ns.filter(x => x.name in done.get(x.home).unwrap().types).map(x => x.name),
+    ctors: ctors.map(x => x.name),
+    values: ns.filter(x => !(x.name in done.get(x.home).unwrap().types)).map(x => x.name),
+    links: link_map(ns ++ ctors, 0, {})
+  }
+
+def dep_for(p: Program, n: String) -> Program = p.deps.get(p.imports.get(n).unwrap()).unwrap()
+
+def load_module(m: Module, done: Map[String, Program]) -> Result[Program, StaticError] =
+  match import_error(m, done) {
     Some(e) => Err(e),
-    None => load_consts(skeleton(m), m.items, 0)
+    None => load_linked(m, done, imported(m, done))
+  }
+
+def load_linked(m: Module, done: Map[String, Program], im: Imported) -> Result[Program, StaticError] =
+  match static_error(m, im) {
+    Some(e) => Err(e),
+    None => load_consts(Program { ..skeleton(m), imports: im.links, deps: done }, m.items, 0)
+  }
+
+def find_module(ms: Seq[Module], n: String) -> Option[Nat] = ms.map(m => module_name(m)).index_of(n)
+
+def load_into(ms: Seq[Module], i: Nat, path: Seq[String], done: Map[String, Program]) -> Result[Map[String, Program], LoadError] =
+  (if module_name(ms[i]) in done then Ok(done)
+  else load_uses(ms, i, used_modules(ms[i]), 0, path ++ [module_name(ms[i])], done))
+
+def load_uses(ms: Seq[Module], i: Nat, us: Seq[String], k: Nat, path: Seq[String], done: Map[String, Program]) -> Result[Map[String, Program], LoadError] =
+  (if k >= us.len then
+    (match load_module(ms[i], done) {
+      Ok(p) => Ok(done.put(module_name(ms[i]), p)),
+      Err(e) => Err(LoadError { index: i, error: e })
+    })
+  else if path.contains(us[k]) then Err(LoadError { index: i, error: ModuleCycle(us[k]) })
+  else match find_module(ms, us[k]) {
+    None => Err(LoadError { index: i, error: UnknownModule(us[k]) }),
+    Some(j) => (match load_into(ms, j, path, done) {
+      Ok(d) => load_uses(ms, i, us, k + 1, path, d),
+      Err(e) => Err(e)
+    })
+  })
+
+def dup_index(xs: Seq[String], i: Nat) -> Option[Nat] =
+  (if i >= xs.len then None
+  else if xs.slice(0, i).contains(xs[i]) then Some(i)
+  else dup_index(xs, i + 1))
+
+def load(ms: Seq[Module]) -> Result[Program, LoadError] =
+  match dup_index(ms.map(m => module_name(m)), 0) {
+    Some(i) => Err(LoadError { index: i, error: DuplicateModule(module_name(ms[i])) }),
+    None => (match load_into(ms, 0, [], {}) {
+      Ok(done) => Ok(done.get(module_name(ms[0])).unwrap()),
+      Err(e) => Err(e)
+    })
   }
 
 def eval_typed(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], t: TypeRef, e: Expr) -> Result[Value, EvalError] =
@@ -420,7 +514,8 @@ def coerce_ctor(p: Program, t: TypeRef, v: Value, owner: String, payloads: Seq[S
   }
 
 def coerce_user(p: Program, t: TypeRef, v: Value) -> Result[Value, EvalError] =
-  match p.types.get(t.name) {
+  (if !(t.name in p.types) && t.name in p.imports then coerce_user(dep_for(p, t.name), t, v)
+  else match p.types.get(t.name) {
     Some(AliasType(base, refine)) => (match coerce(p, base, v) {
       Ok(b) => refine_check(p, t.name, refine, b),
       Err(x) => Err(x)
@@ -428,7 +523,7 @@ def coerce_user(p: Program, t: TypeRef, v: Value) -> Result[Value, EvalError] =
     Some(RecordType(_, _)) => (match v { VRecord(n, _) => (if n == t.name then Ok(v) else mismatch(t, v)), _ => mismatch(t, v) }),
     Some(EnumType(_)) => (match v { VCtor(o, _, _, _) => (if o == t.name then Ok(v) else mismatch(t, v)), _ => mismatch(t, v) }),
     None => mismatch(t, v)
-  }
+  })
 
 def refine_check(p: Program, n: String, refine: Option[Expr], v: Value) -> Result[Value, EvalError] =
   match refine {
@@ -486,7 +581,8 @@ def eval(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], e
     }),
     ERecord(n, base, fs) => eval_record(p, cx, env, st, n, base, fs),
     ESeq(xs) => (match eval_list(p, cx, env, st, xs, 0, []) { Ok(l) => collection(l, false), Err(err) => Err(err) }),
-    ESet(xs) => (match eval_list(p, cx, env, st, xs, 0, []) { Ok(l) => collection(l, true), Err(err) => Err(err) })
+    ESet(xs) => (match eval_list(p, cx, env, st, xs, 0, []) { Ok(l) => collection(l, true), Err(err) => Err(err) }),
+    EQuant(q, _, _) => Err(Quantifier(q))
   }
 
 def eval_list(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], xs: Seq[Expr], i: Nat, acc: Seq[Value]) -> Result[ListOut, EvalError] =
@@ -521,7 +617,8 @@ def lookup(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value],
   else if cx != Pure && n in st then ok(st.get(n).unwrap(), st)
   else if n in p.consts then ok(p.consts.get(n).unwrap(), st)
   else if n in p.ctors then (if p.ctors.get(n).unwrap().payload.len == 0 then ok(VCtor(p.ctors.get(n).unwrap().owner, p.ctors.get(n).unwrap().index, n, []), st) else Err(ArityError(n)))
-  else if n in p.defs || n in p.ops then Err(ArityError(n))
+  else if n in p.defs || n in p.ops || n in p.decls then Err(ArityError(n))
+  else if n in p.imports then lookup(dep_for(p, n), Pure, {}, {}, n)
   else if cx == Pure && p.vars.any(v => v.name == n) then Err(ContextError(n))
   else Err(NameError(n)))
 
@@ -659,8 +756,10 @@ def eval_call(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Valu
 def call_named(p: Program, cx: Ctx, env: Map[String, Value], n: String, a: Args) -> Result[Out, EvalError] =
   (if n in env then apply_value(p, env.get(n).unwrap(), n, a)
   else if n in p.defs then call_def(p, n, p.defs.get(n).unwrap(), a)
+  else if n in p.decls then Err(Declarative(n))
   else if n in p.ops then call_op(p, cx, n, p.ops.get(n).unwrap(), a)
   else if n in p.ctors then (if a.named then Err(ArityError(n)) else with_state(construct(p, n, p.ctors.get(n).unwrap(), a.values), a.st))
+  else if n in p.imports then call_named(dep_for(p, n), cx, {}, n, a)
   else Err(NameError(n)))
 
 def apply_value(p: Program, v: Value, what: String, a: Args) -> Result[Out, EvalError] =
@@ -811,11 +910,13 @@ def run_op(p: Program, n: String, op: OpInfo, env: Map[String, Value], st: Map[S
     Err(err) => Err(err)
   }
 
+def type_home(p: Program, n: String) -> Program = if !(n in p.types) && n in p.imports then dep_for(p, n) else p
+
 def eval_record(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], n: String, base: Option[Expr], fs: Seq[FieldInit]) -> Result[Out, EvalError] =
-  match p.types.get(n) {
+  match type_home(p, n).types.get(n) {
     Some(RecordType(decls, invs)) => (match eval_base(p, cx, env, st, n, base) {
       Ok(b) => (match eval_inits(p, cx, env, b.st, fs, 0, []) {
-        Ok(g) => with_state(build_record(p, n, decls, invs, b.fields, g.fields), g.st),
+        Ok(g) => with_state(build_record(type_home(p, n), n, decls, invs, b.fields, g.fields), g.st),
         Err(err) => Err(err)
       }),
       Err(err) => Err(err)
@@ -1068,14 +1169,19 @@ def repeat_body(p: Program, env: Map[String, Value], st: Map[String, Value], bod
     Err(msg) => Err(msg)
   })
 
-record ExampleResult
-  name: String
-  failure: Option[String]
+enum Outcome { Passed, Failed(String), Skipped }
 
-def run_example(p: Program, c: ExampleCase) -> ExampleResult =
-  match run_stmts(p, {}, p.initial, c.stmts) {
-    Ok(_) => ExampleResult { name: c.name, failure: None },
-    Err(msg) => ExampleResult { name: c.name, failure: Some(msg) }
+record CheckResult
+  name: String
+  outcome: Outcome
+
+def run_check(p: Program, c: Check) -> CheckResult =
+  match c {
+    CExample(n, ss) => (match run_stmts(p, {}, p.initial, ss) {
+      Ok(_) => CheckResult { name: n, outcome: Passed },
+      Err(msg) => CheckResult { name: n, outcome: Failed(msg) }
+    }),
+    CTheorem(n) => CheckResult { name: n, outcome: Skipped }
   }
 
 def error_code(e: EvalError) -> String =
@@ -1084,7 +1190,8 @@ def error_code(e: EvalError) -> String =
     IndexOutOfRange(_) => "E405", UnwrapNone => "E406", UnwrapErr(_) => "E407", NoArmMatched(_) => "E408",
     NoMatch(_) => "E409", BoundaryFailed(_, _) => "E410", RefinementFailed(_, _) => "E411",
     InvariantViolated(_) => "E412", FieldError(_) => "E413", ArityError(_) => "E414",
-    ContextError(_) => "E415", UnassignedPrime(_) => "E416", FunctionValue => "E417", NoMethod(_) => "E418"
+    ContextError(_) => "E415", UnassignedPrime(_) => "E416", FunctionValue => "E417", NoMethod(_) => "E418",
+    Declarative(_) => "E419", Quantifier(_) => "E420"
   }
 
 def error_text(e: EvalError) -> String =
@@ -1106,7 +1213,9 @@ def error_text(e: EvalError) -> String =
     ContextError(n) => n ++ " cannot be used here",
     UnassignedPrime(n) => n ++ "' read before assignment",
     FunctionValue => "functions cannot be stored or compared",
-    NoMethod(m) => "no method " ++ m
+    NoMethod(m) => "no method " ++ m,
+    Declarative(n) => n ++ " is declarative; ju0 cannot run it",
+    Quantifier(q) => "ju0 cannot evaluate " ++ q
   }
 
 def error_message(e: EvalError) -> String = "error[" ++ error_code(e) ++ "] " ++ error_text(e)

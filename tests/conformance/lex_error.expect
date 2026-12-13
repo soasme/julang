@@ -1,4 +1,4 @@
 $ ju0 check lex_error.ju
 exit 2
 --- stderr
-error[E101] 2:1 comments are not allowed
+error[E101] lex_error.ju:2:1 comments are not allowed

@@ -1,0 +1,7 @@
+$ ju0 check declared.ju
+exit 1
+--- stdout
+skip sorted_keeps_length
+FAIL declarative_defs_cannot_run: error[E419] sorted is declarative; ju0 cannot run it
+FAIL quantifiers_cannot_run: error[E420] ju0 cannot evaluate forall
+examples: 2, failed: 2

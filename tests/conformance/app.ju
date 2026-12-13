@@ -1,0 +1,11 @@
+module app
+
+use geo.shapes.{Shape, area}
+
+def total(xs: Seq[Shape]) -> Nat = xs.map(s => area(s)).len
+
+example areas_add_up
+  check [Square(2), Circle(1)].map(s => area(s)) == [4, 3]
+
+example other_names_stay_out
+  check unit() == Square(1)

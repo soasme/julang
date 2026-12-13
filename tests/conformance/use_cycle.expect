@@ -1,0 +1,4 @@
+$ ju0 check cycle_a.ju cycle_b.ju
+exit 2
+--- stderr
+error[E312] cycle_b.ju: module a is in a use cycle

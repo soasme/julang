@@ -1,0 +1,3 @@
+module n
+state volatile
+  s: Nat = 0

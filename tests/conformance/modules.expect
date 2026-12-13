@@ -1,0 +1,6 @@
+$ ju0 check app.ju shapes.ju
+exit 1
+--- stdout
+ok   areas_add_up
+FAIL other_names_stay_out: error[E401] unknown name unit
+examples: 2, failed: 1

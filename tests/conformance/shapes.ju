@@ -1,0 +1,7 @@
+module geo.shapes
+
+enum Shape { Circle(Nat), Square(Nat) }
+
+def area(s: Shape) -> Nat = match s { Circle(r) => 3 * r * r, Square(w) => w * w }
+
+def unit() -> Shape = Square(1)

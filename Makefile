@@ -32,6 +32,7 @@ conformance: build
 # the spec's own examples, run by the entry
 self: build
 	$(JU0) check $(SPEC)/lexer.ju
+	$(JU0) check $(SPEC)/eval.ju $(SPEC)/lexer.ju $(SPEC)/syntax.ju
 
 # the entry's source, to attach to a GitHub release; publishing it builds the binaries
 release: check

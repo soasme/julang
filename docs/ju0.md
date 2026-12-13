@@ -1,6 +1,6 @@
 # ju0: the bootstrap interpreter
 
-ju0 is the smallest JuLang toolchain worth having. It reads one `.ju` spec written in the everyday layer of the language (see the [design](design.md)), runs its examples, and serves its actions in a line-based session. It is the reference interpreter from the design, without everything that needs a solver.
+ju0 is the smallest JuLang toolchain worth having. It reads specs written in the everyday layer of the language (see the [design](design.md)), runs its examples, and serves its actions in a line-based session. It is the reference interpreter from the design, without everything that needs a solver.
 
 The spec of ju0 is in [`spec/ju0/`](../spec/ju0). It is written in JuLang, and it is the only source of truth. Nothing else describes what ju0 does. This page explains how to use the spec.
 
@@ -9,7 +9,8 @@ The spec of ju0 is in [`spec/ju0/`](../spec/ju0). It is written in JuLang, and i
 | `lexer.ju` | Characters to tokens, including the layout tokens `TNewline`, `TIndent` and `TDedent`, and the comment ban |
 | `syntax.ju` | The syntax tree, the canonical token form of every tree (`emit`), well-formedness, and `parse` as the inverse of `emit` |
 | `eval.ju` | Values and their total order, loading and static checks, type boundaries and refinements, evaluation, action steps, built-in methods, examples, error messages |
-| `cli.ju` | `ju0 check <file>` and `ju0 run <file>`, exact output formats, exit codes, and the end-to-end acceptance examples |
+| `cli.ju` | What `check` and `run` print for a list of source files, exact output formats, exit codes, and the end-to-end acceptance examples |
+| `main.ju` | The command line: `ju0 check <file>...` and `ju0 run <file>...`, reading the files, and usage errors |
 
 ## What ju0 runs
 
@@ -21,9 +22,17 @@ The input language, called the ju0 subset here:
 - `action` and `query` with `let`s and `when … =>` arms, and primed assignments in arm blocks;
 - top-level `invariant`, checked after every action step;
 - `example` blocks with `let`, `check` and `repeat`;
+- `use a.b.{x, Y}` and `use a.b.x`, which bring types, consts and defs of another module into scope; using an enum brings its constructors;
 - expressions: integers, strings, booleans, names, calls with positional or named arguments, fields, indexing, unary and binary operators, lambdas, `if … then … else`, `match … { … }`, record literals with `..base` updates, sequence and set literals, and `{}`.
 
-Not in ju0: `use`, `choose`, `sample`, `ensures`, quantifiers, temporal properties, theorems, witnesses, capabilities, oracles, surfaces, budgets, holes and generics. ju0 checks types only at boundaries (parameters, results, fields, state and constants), not statically.
+ju0 also reads the parts of the precision layer it can't run, so a spec that uses them still loads:
+- a declarative `def` (an indented `ensures`) has no body to run, and calling it is error E419;
+- `forall` and `exists` parse anywhere a lambda can stand, and evaluating one is error E420;
+- a `theorem` needs a prover, so `ju0 check` lists it as `skip <name>`.
+
+Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces, budgets, holes and generics. ju0 checks types only at boundaries (parameters, results, fields, state and constants), not statically.
+
+`ju0 check` and `ju0 run` take one or more files. The first file's examples run, or its actions serve the session. The other files are modules it may use, found by the name in their `module` line, not by their path. An error names the file it is in.
 
 ```
 $ ju0 check tests/conformance/counter.ju
@@ -33,6 +42,10 @@ examples: 2, failed: 0
 $ printf 'inc(by: 2)\nlet x = get()\n' | ju0 run tests/conformance/counter.ju
 = 2
 x = 2
+$ ju0 check tests/conformance/app.ju tests/conformance/shapes.ju
+ok   areas_add_up
+FAIL other_names_stay_out: error[E401] unknown name unit
+examples: 2, failed: 1
 ```
 
 ## The cache
@@ -73,9 +86,7 @@ The acceptance tests are the examples:
 
 **Stage 1: ju0 runs specs.** `ju0 check` runs the examples of any spec in the subset, and `ju0 run` drives its actions. JuLang can now describe small state machines, and every new spec in the subset is executable.
 
-**Stage 2: ju0 checks its own logic.** Most of the ju0 spec is itself written in the subset. The exceptions are `use`, the `ensures` definitions in `syntax.ju`, the theorems, and the `surface` and `uses` declarations in `cli.ju`. Two additions let ju0 run its own examples:
-1. multi-file modules and `use`;
-2. a constructive parser written in the subset, replacing the declarative `parse`. Until a solver exists, testing links the two: the constructive parser must pass every `syntax.ju` example, and must agree with `emit` on round trips of generated trees.
+**Stage 2: ju0 checks its own logic.** The ju0 spec is written in the subset, except `main.ju`, whose surface needs capabilities. ju0 already loads every other module, runs all of `lexer.ju`'s examples, and evaluates `eval.ju`'s constants (`make self`). What remains is the declarative `parse` in `syntax.ju`: every example that parses fails with E419. The next step is a constructive parser written in the subset, which replaces the declarative `parse`. The current definition becomes theorems about it: it inverts `emit`, and it fails at the first token no well-formed module can continue with.
 
 After that, ju1 is specified in JuLang, materialized by agents, and checked by ju0 running ju1's examples. From there the toolchain grows as the design describes.
 
@@ -92,4 +103,7 @@ These are deliberate choices. They're listed here because the spec can't carry p
 - **Contexts are strict.** `def` bodies, refinements and record invariants are pure. Queries, action bodies and top-level invariants read state. Only examples and session lines may call actions.
 - **A session's output is a function of all its input.** An implementation may print each line's result as soon as it's computed, because timing isn't observable.
 - **Surfaces call `def`s directly.** ju0 is stateless, so its CLI surface maps commands to pure definitions.
+- **Modules are found by name, not by path.** `use geo.shapes.x` needs some given file to start with `module geo.shapes`. Where that file lives is the caller's business, so a spec reads the same wherever it is checked out.
+- **Use doesn't re-export, and only pure things cross modules.** A module can use the types, consts and defs another module defines, not ones it uses itself, and not state or actions. A module's state belongs to the module that runs.
+- **A single used name is never braced.** `use a.b.x`, not `use a.b.{x}`: each tree has one written form, so `parse` stays the inverse of `emit`.
 - **Non-termination isn't bounded.** An example that loops forever never finishes. A step budget is ju1 work.

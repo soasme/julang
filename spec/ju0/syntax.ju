@@ -17,7 +17,8 @@ enum Expr {
   EUnary(String, Expr), EBinary(String, Expr, Expr),
   ELambda(Seq[String], Expr), EIf(Expr, Expr, Expr), EMatch(Expr, Seq[MatchArm]),
   ERecord(String, Option[Expr], Seq[FieldInit]),
-  ESeq(Seq[Expr]), ESet(Seq[Expr]), EEmpty, EParen(Expr)
+  ESeq(Seq[Expr]), ESet(Seq[Expr]), EEmpty, EParen(Expr),
+  EQuant(String, Seq[Param], Expr)
 }
 
 record Arg
@@ -74,7 +75,10 @@ enum Item {
   IState(Durability, Seq[StateVar]),
   IOp(OpKind, String, Seq[Param], TypeRef, Seq[Stmt], Seq[Arm]),
   IInvariant(NamedExpr),
-  IExample(String, Seq[Stmt])
+  IExample(String, Seq[Stmt]),
+  IUse(Seq[String], Seq[String]),
+  IDeclared(String, Seq[Param], TypeRef, Expr),
+  ITheorem(String, Expr)
 }
 
 record Header
@@ -155,7 +159,8 @@ def emit_expr(e: Expr) -> Seq[TokenKind] =
     ESeq(xs) => [sym("[")] ++ sep(xs.map(x => emit_expr(x)), ",") ++ [sym("]")],
     ESet(xs) => braces(sep(xs.map(x => emit_expr(x)), ",")),
     EEmpty => [sym("{"), sym("}")],
-    EParen(x) => parens(emit_expr(x))
+    EParen(x) => parens(emit_expr(x)),
+    EQuant(q, ps, b) => [kw(q)] ++ sep(ps.map(p => [TIdent(p.name), sym(":")] ++ emit_type(p.ty)), ",") ++ [sym(":")] ++ emit_expr(b)
   }
 
 def emit_stmt(s: Stmt) -> Seq[TokenKind] =
@@ -191,7 +196,10 @@ def emit_item(i: Item) -> Seq[TokenKind] =
     IState(d, vs) => [kw("state"), kw(if d == Volatile then "volatile" else "durable")] ++ block(vs.map(v => line([TIdent(v.name), sym(":")] ++ emit_type(v.ty) ++ [sym("=")] ++ emit_expr(v.init)))),
     IOp(k, n, ps, t, lets, arms) => [kw(if k == ActionOp then "action" else "query"), TIdent(n)] ++ emit_params(ps) ++ [sym("->")] ++ emit_type(t) ++ block(lets.map(s => emit_stmt(s)) ++ arms.map(a => emit_arm(a))),
     IInvariant(v) => emit_named("invariant", v),
-    IExample(n, ss) => [kw("example"), TIdent(n)] ++ block(ss.map(s => emit_stmt(s)))
+    IExample(n, ss) => [kw("example"), TIdent(n)] ++ block(ss.map(s => emit_stmt(s))),
+    IUse(path, names) => line([kw("use")] ++ sep(path.map(x => [TIdent(x)]), ".") ++ [sym(".")] ++ (if names.len == 1 then [TIdent(names[0])] else braces(sep(names.map(n => [TIdent(n)]), ",")))),
+    IDeclared(n, ps, t, e) => [kw("def"), TIdent(n)] ++ emit_params(ps) ++ [sym("->")] ++ emit_type(t) ++ block([line([kw("ensures")] ++ emit_expr(e))]),
+    ITheorem(n, e) => [kw("theorem"), TIdent(n), sym(":")] ++ block([line(emit_expr(e))])
   }
 
 def emit_header(h: Header) -> Seq[TokenKind] =
@@ -227,6 +235,7 @@ def prec(e: Expr) -> Nat =
   match e {
     ELambda(_, _) => 1,
     EIf(_, _, _) => 1,
+    EQuant(_, _, _) => 1,
     EBinary(op, _, _) => binary_prec(op),
     EUnary(_, _) => 8,
     ECall(_, _) => 9,
@@ -271,6 +280,7 @@ def wf_expr(e: Expr) -> Bool =
     ESeq(xs) => xs.all(x => wf_expr(x)),
     ESet(xs) => xs.len >= 1 && xs.all(x => wf_expr(x)),
     EParen(x) => wf_expr(x),
+    EQuant(q, ps, b) => (q == "forall" || q == "exists") && ps.len >= 1 && wf_params(ps) && wf_expr(b),
     _ => true
   }
 
@@ -313,7 +323,10 @@ def wf_item(i: Item) -> Bool =
     IState(_, vs) => vs.len >= 1 && vs.all(v => lower(v.name) && wf_type(v.ty) && wf_expr(v.init)),
     IOp(_, n, ps, t, lets, arms) => lower(n) && wf_params(ps) && wf_type(t) && lets.all(s => is_let(s) && wf_stmt(s)) && wf_arms(arms),
     IInvariant(v) => lower(v.name) && wf_expr(v.expr),
-    IExample(n, ss) => lower(n) && ss.len >= 1 && ss.all(s => wf_example_stmt(s))
+    IExample(n, ss) => lower(n) && ss.len >= 1 && ss.all(s => wf_example_stmt(s)),
+    IUse(path, names) => path.len >= 1 && path.all(x => lower(x)) && names.len >= 1 && names.all(n => lower(n) || upper(n)),
+    IDeclared(n, ps, t, e) => lower(n) && wf_params(ps) && wf_type(t) && wf_expr(e),
+    ITheorem(n, e) => lower(n) && wf_expr(e)
   }
 
 def wf_header(h: Header) -> Bool =
@@ -430,3 +443,12 @@ example trailing_operator_is_an_error
 
 example rendering_spaces_tokens
   check render_tokens(emit_expr(EBinary("==", ECall(EVar("inc"), [Arg { name: Some("by"), value: EInt(3) }]), EInt(3)))) == "inc(by: 3) == 3"
+
+example quantifiers_reach_right
+  check items_of("module m\nconst x: Bool = forall a: Int, b: Int: a == b ==> true\n") == [IConst("x", bool_type, EQuant("forall", [Param { name: "a", ty: int_type }, Param { name: "b", ty: int_type }], EBinary("==>", EBinary("==", EVar("a"), EVar("b")), EBool(true))))]
+
+example uses_name_modules
+  check items_of("module m\nuse a.b.{x, Y}\nuse a.c\n") == [IUse(["a", "b"], ["x", "Y"]), IUse(["a"], ["c"])]
+
+example declarations_and_theorems
+  check items_of("module m\ndef f(x: Int) -> Int\n  ensures result > x\ntheorem t:\n  f(1) > 1\n") == [IDeclared("f", [Param { name: "x", ty: int_type }], int_type, EBinary(">", EVar("result"), EVar("x"))), ITheorem("t", EBinary(">", ECall(EVar("f"), [Arg { name: None, value: EInt(1) }]), EInt(1)))]

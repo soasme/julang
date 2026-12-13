@@ -1,0 +1,22 @@
+module ju0.main
+  owners ju_core
+  edition 2027
+  verify standard
+
+use ju0.cli.{Source, check_sources, run_session}
+
+uses fs: Fs, stdin: Stdin
+
+surface cli ju0
+  command "check <files...>"
+    let sources = fs.read_sources(files) else missing => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
+    call check_sources(sources)
+    on out => exit out.exit_code stdout out.stdout stderr out.stderr
+
+  command "run <files...>"
+    let sources = fs.read_sources(files) else missing => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
+    let input = stdin.read_all()
+    call run_session(sources, input)
+    on out => exit out.exit_code stdout out.stdout stderr out.stderr
+
+  otherwise => exit 64 stderr "usage: ju0 check <file>... | ju0 run <file>...\n"
