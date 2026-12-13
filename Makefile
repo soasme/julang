@@ -5,10 +5,13 @@ JU0 = $(CACHE)/target/release/ju0
 # the cache key: what the entry in $(CACHE) must have been materialized from
 KEY = $(shell $(PYTHON) -c "import glob, hashlib; print(hashlib.sha256(b''.join(open(f, 'rb').read() for f in sorted(glob.glob('$(SPEC)/*.ju')))).hexdigest()[:16])")
 VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' $(CACHE)/Cargo.toml)
+# the remote cache: a release whose assets are entries, named by key
+STORE = cache
+ENTRY = ju0-$(KEY).tar.gz
 
-.PHONY: check key current build conformance release fetch
+.PHONY: check key current build conformance self release fetch publish
 
-check: conformance
+check: conformance self
 	$(MAKE) -C $(CACHE) check
 
 key:
@@ -26,14 +29,25 @@ build: current
 conformance: build
 	$(PYTHON) scripts/conformance.py $(JU0) tests/conformance
 
+# the spec's own examples, run by the entry
+self: build
+	$(JU0) check $(SPEC)/lexer.ju
+
 # the entry's source, to attach to a GitHub release; publishing it builds the binaries
 release: check
 	mkdir -p dist
 	tar -czf dist/ju0-$(VERSION)-src.tar.gz -C cache --exclude target --exclude .git ju0
 
-# the latest release's entry, when there is none here
+# the entry for the spec as it is now, from the remote cache
 fetch:
 	@test ! -e $(CACHE) || { echo "$(CACHE) exists; remove it to fetch"; exit 1; }
 	mkdir -p dist cache
-	gh release download --pattern 'ju0-*-src.tar.gz' --dir dist --clobber
-	tar -xzf dist/ju0-*-src.tar.gz -C cache
+	gh release download $(STORE) --pattern $(ENTRY) --dir dist --clobber || { echo "cache miss: no entry for key $(KEY); materialize $(SPEC)"; exit 1; }
+	tar -xzf dist/$(ENTRY) -C cache
+
+# a checked entry, into the remote cache under its key
+publish: check
+	mkdir -p dist
+	tar -czf dist/$(ENTRY) -C cache --exclude target --exclude .git ju0
+	gh release view $(STORE) > /dev/null 2>&1 || gh release create $(STORE) --prerelease --latest=false --title "Cache entries" --notes "Checked ju0 cache entries, named by the key of the spec each was materialized from. See docs/ju0.md."
+	gh release upload $(STORE) dist/$(ENTRY) --clobber

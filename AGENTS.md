@@ -36,8 +36,9 @@ by the task and do not require repeated confirmation.
 * The spec in `spec/` is the source of truth. Change behaviour there first,
   then in the cache entry, never the other way round.
 * `cache/ju0/` is a cache entry: a materialization of `spec/ju0/`, kept out
-  of this repository. After a spec change, materialize the spec again and
-  write the new `make key` into `cache/ju0/receipt`.
+  of this repository. After a spec change, materialize the spec again as
+  `docs/ju0.md` describes, and `make publish` the entry before pushing the
+  spec, or CI misses the cache.
 * A conformance case in `tests/conformance/` states what the spec requires.
   Derive each expected output from the spec, never from the entry's output.
 * `make check` must pass before push or release unless the user accepts.

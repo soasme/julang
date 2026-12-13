@@ -35,7 +35,7 @@ jobs:
       - name: Set up Rust
         run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
 
-      # the cache entry is not in git: take the latest release's
+      # the cache entry is not in git: take the one for the spec's key
       - name: Fetch the cache entry
         run: make fetch
         env:

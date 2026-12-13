@@ -40,17 +40,31 @@ x = 2
 The design says the implementation is a cache: you can delete it and regenerate it from the spec, and it is trusted only after it passes checks. This repository works the same way.
 
 - The spec, the conformance cases and the tooling are in git. The implementation is not.
-- The current implementation is a Rust crate in `cache/ju0/`. Git ignores this folder. The crate's `receipt` file names the spec it was made from, as a key: a hash of `spec/ju0/*.ju`.
-- `make check` refuses a missing or stale entry. If the entry is current, it builds the entry, runs the entry's own tests and lints, and runs the conformance cases in [`tests/conformance/`](../tests/conformance). Each case states a command, an exit code and the exact output, all taken from the spec's examples.
-- A release publishes the cache entry's source as `ju0-<version>-src.tar.gz`. Publishing it starts a workflow that builds ju0 for Linux, macOS and Windows on x86-64 and Arm64, runs the conformance cases against each binary, and attaches the binaries that pass. `make fetch` unpacks the latest release's source into `cache/ju0/`.
+- The current implementation is a Rust crate in `cache/ju0/`. Git ignores this folder. The crate's `receipt` file names the spec it was made from, as a key: a hash of `spec/ju0/*.ju`. `make key` prints the key of the spec as it is now.
+- `make check` is the gate. It refuses a missing or stale entry. If the entry is current, it builds the entry and runs:
+  - the conformance cases in [`tests/conformance/`](../tests/conformance), each a command, an exit code and the exact output, taken from the spec's examples;
+  - the spec's own examples, run by the entry (`make self`);
+  - the entry's own tests and lints.
+- The remote cache is the GitHub release named `cache`. Its assets are entries named by key, such as `ju0-23fc44f7d55f86a3.tar.gz`. `make publish` runs the gate and uploads the entry under the current key. `make fetch` downloads the entry for the current key, or reports a cache miss. CI fetches, then runs the gate.
+- A versioned release publishes the entry's source as `ju0-<version>-src.tar.gz`. Publishing it starts a workflow that builds ju0 for Linux, macOS and Windows on x86-64 and Arm64, runs the conformance cases against each binary, and attaches the binaries that pass.
 
-When the spec changes, its key changes, and the entry is stale until someone materializes the spec again and writes the new key into `receipt`. `make key` prints the key.
+## Materializing the spec
+
+When `spec/ju0/` changes, its key changes, and every entry is stale. Someone, a person or a coding agent, materializes the spec again:
+
+1. **Start from the last entry.** `make fetch` gets the entry for the current key if one exists. Otherwise, start from the previous entry, since most spec changes need a small code change.
+2. **Brief.** Give the materializer the files in `spec/ju0/`, the conformance cases, and this brief:
+
+   > `spec/ju0/` is the complete spec of a CLI called `ju0`, and `cache/ju0/` is its implementation. Change the implementation so it does exactly what the spec says: no behaviour the spec doesn't define, and none left out. Every `example` in the spec is an acceptance test, and so is every case in `tests/conformance/`. Mirror new examples as tests in the implementation. Then write the output of `make key` into `cache/ju0/receipt` as `spec <key>`, and run `make check`.
+
+3. **Gate.** `make check` is the only judge. Its failures are the counterexamples: a conformance case names the command, and the expected and actual output; a failed example names the check. Feed them back to the materializer until the gate passes.
+4. **Publish.** `make publish` puts the entry in the remote cache, so CI and everyone else get it from there.
+
+A conformance case is part of the spec's acceptance tests, not of the entry. Derive each expected output from the spec, never from an entry's output.
 
 ## How to bootstrap
 
-**Stage 0: materialize ju0 by hand.** This is done: the Rust entry is the first one. A person or a coding agent can write another, in any language, from this brief:
-
-> Read every file in `spec/ju0/`. They are the complete spec of a CLI called `ju0`. Implement it in <language>. `parse` is defined declaratively, as the inverse of `emit` on well-formed trees: write a parser that satisfies that definition, including the error position rule. Every `example` in the four files is an acceptance test. Turn each one into a test in your language, and make all of them pass, and all of `tests/conformance/`. Don't add behaviour the spec doesn't define, and don't leave out behaviour it does.
+**Stage 0: materialize ju0 by hand.** This is done: the Rust entry is the first one. Another entry, in any language, starts from an empty `cache/ju0/` and the brief above.
 
 The acceptance tests are the examples:
 - `lexer.ju`: layout, brackets, symbols, primes, strings, and every lexical error;
