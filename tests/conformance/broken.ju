@@ -7,3 +7,6 @@ example wrong_sum
 
 example divides
   check 7 / 0 == 1
+
+example renders_the_check
+  check [1, 2].len == (3) || false

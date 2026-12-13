@@ -254,6 +254,7 @@ example comments_are_rejected
   check lex("x\n// note\n") == Err(LexError { kind: CommentForbidden, pos: Pos { line: 2, column: 1 } })
   check lex("x -- y") == Err(LexError { kind: CommentForbidden, pos: Pos { line: 1, column: 3 } })
   check lex("# x") == Err(LexError { kind: CommentForbidden, pos: Pos { line: 1, column: 1 } })
+  check lex("x /* y */") == Err(LexError { kind: CommentForbidden, pos: Pos { line: 1, column: 3 } })
 
 example tabs_are_rejected
   check lex("a\n\tb") == Err(LexError { kind: TabCharacter, pos: Pos { line: 2, column: 1 } })

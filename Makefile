@@ -11,7 +11,7 @@ VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' $(CACHE)/Cargo.toml)
 STORE = cache
 ENTRY = ju0-$(KEY).tar.gz
 
-.PHONY: check key current build conformance self differential release fetch publish
+.PHONY: check key current build conformance self differential mutants release fetch publish
 
 check: conformance self differential
 	$(MAKE) -C $(CACHE) check
@@ -36,6 +36,12 @@ SEED ?= 0
 
 differential: build
 	$(PYTHON) scripts/differential.py $(JU0) $(CASES) $(SEED)
+
+MUTANTS ?= 40
+
+# plants bugs in a copy of the entry; each one the checks above miss is a gap in the spec's checks
+mutants: build
+	$(PYTHON) scripts/mutants.py $(CACHE) $(MUTANTS) $(SEED)
 
 # the spec's own examples, run by the entry
 self: build

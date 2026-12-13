@@ -1250,3 +1250,8 @@ example failures_have_codes
   check shown("[1][1]") == "error[E405] index out of range: 1"
   check shown("None.unwrap()") == "error[E406] unwrap of None"
   check shown("Err(\"e\").unwrap()") == "error[E407] unwrap of Err(\"e\")"
+  check shown("Some(1, 2)") == "error[E414] wrong arguments for Some" && shown("Some(x: 1)") == "error[E414] wrong arguments for Some"
+  check shown("[1].slice(1, 2)") == "error[E405] index out of range: 2" && shown("[1].slice(2, 2)") == "error[E405] index out of range: 2"
+
+example results_know_their_side
+  check shown("Err(1).is_err && !Ok(1).is_err && Ok(1).is_ok && !Err(1).is_ok") == "true"

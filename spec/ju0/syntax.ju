@@ -1008,6 +1008,15 @@ example headers_keep_attributes
 example examples_are_indented_blocks
   check items_of("module m\nexample e\n  let x = 1\n  repeat 2\n    check x == 1\n") == [IExample("e", [SLet("x", EInt(1)), SRepeat(EInt(2), [SCheck(EBinary("==", EVar("x"), EInt(1)))])])]
 
+example a_bare_name_guards
+  check items_of("module m\nquery q(ok: Bool) -> Int\n  when ok => 1\n  otherwise => 0\n") == [IOp(QueryOp, "q", [Param { name: "ok", ty: bool_type }], int_type, [], [Arm { guard: Some(EVar("ok")), body: Inline(EInt(1)) }, Arm { guard: None, body: Inline(EInt(0)) }])]
+
+example indexes_take_any_expression
+  check items_of("module m\nconst x: Int = xs[if a then 0 else 1]\n") == [IConst("x", int_type, EIndex(EVar("xs"), EIf(EVar("a"), EInt(0), EInt(1))))]
+
+example scrutinees_need_parentheses
+  check parse(lex("module m\nconst x: Int = match if a then b else c { _ => 0 }\n").unwrap()) == Err(SyntaxError { pos: Pos { line: 2, column: 22 }, found: TKw("if") })
+
 example trailing_operator_is_an_error
   check parse(lex("module m\nconst x: Int = 1 +\n").unwrap()) == Err(SyntaxError { pos: Pos { line: 2, column: 19 }, found: TNewline })
 

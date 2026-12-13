@@ -227,7 +227,10 @@ const broken_src: String = lines([
   "  check 1 + 1 == limit",
   "",
   "example divides",
-  "  check 7 / 0 == 1"
+  "  check 7 / 0 == 1",
+  "",
+  "example renders_the_check",
+  "  check [1, 2].len == (3) || false"
 ])
 
 const context_src: String = lines([
@@ -265,7 +268,7 @@ example language_tour
 example failures_name_the_check
   check check_sources(one("broken.ju", broken_src)) == CliOutput {
     exit_code: 1,
-    stdout: "FAIL wrong_sum: check failed: 1 + 1 == limit\nFAIL divides: error[E403] division by zero\nexamples: 2, failed: 2\n",
+    stdout: "FAIL wrong_sum: check failed: 1 + 1 == limit\nFAIL divides: error[E403] division by zero\nFAIL renders_the_check: check failed: [1, 2].len == (3) || false\nexamples: 3, failed: 3\n",
     stderr: ""
   }
 
