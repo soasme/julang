@@ -83,6 +83,7 @@ A conformance case is part of the spec's acceptance tests, not of the entry. Der
 The acceptance tests are the examples:
 - `lexer.ju`: layout, brackets, symbols, primes, strings, and every lexical error;
 - `syntax.ju`: precedence, associativity, guards, blocks, headers, error positions and rendering;
+- `eval.ju`: integer division, unbounded integers, the total order of values, and error codes;
 - `cli.ju`: whole programs through `check` and `run`, with exact stdout, stderr and exit codes.
 
 **Stage 1: ju0 runs specs.** `ju0 check` runs the examples of any spec in the subset, and `ju0 run` drives its actions. JuLang can now describe small state machines, and every new spec in the subset is executable.

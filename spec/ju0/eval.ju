@@ -3,8 +3,8 @@ module ju0.eval
   edition 2027
   verify standard
 
-use ju0.lexer.{join, join_sep, int_text, quote}
-use ju0.syntax.{TypeRef, Pattern, Expr, Arg, FieldInit, MatchArm, Stmt, Body, Arm, Param, FieldDecl, NamedExpr, Variant, StateVar, OpKind, Item, Module, emit_expr, render_tokens, strip_prime}
+use ju0.lexer.{join, join_sep, int_text, quote, lex}
+use ju0.syntax.{TypeRef, Pattern, Expr, Arg, FieldInit, MatchArm, Stmt, Body, Arm, Param, FieldDecl, NamedExpr, Variant, StateVar, OpKind, Item, Module, Line, emit_expr, render_tokens, strip_prime, parse, parse_line}
 
 enum Value {
   VBool(Bool), VInt(Int), VStr(String),
@@ -1219,3 +1219,34 @@ def error_text(e: EvalError) -> String =
   }
 
 def error_message(e: EvalError) -> String = "error[" ++ error_code(e) ++ "] " ++ error_text(e)
+
+const bare: Program = load([parse(lex("module m\n").unwrap()).unwrap()]).unwrap()
+
+def shown(src: String) -> String =
+  match parse_line(lex(src ++ "\n").unwrap()).unwrap() {
+    LExpr(e) => (match eval(bare, Pure, {}, {}, e) { Ok(o) => show(o.value), Err(x) => error_message(x) }),
+    LLet(_, _) => "a let is not an expression"
+  }
+
+example integer_division_rounds_down
+  check shown("-7 / 2") == "-4" && shown("-7 % 2") == "1"
+  check shown("7 / -2") == "-4" && shown("7 % -2") == "-1"
+  check shown("1 / 0") == "error[E403] division by zero"
+
+example integers_are_unbounded
+  check shown("123456789012345678901234567890 * 10") == "1234567890123456789012345678900"
+
+example sets_and_maps_follow_the_total_order
+  check shown("{3, 1, 2, 1}") == "{1, 2, 3}"
+  check shown("{\"b\", [1], 1, true}") == "{true, 1, \"b\", [1]}"
+  check shown("{[1, 2], [1], []}") == "{[], [1], [1, 2]}"
+  check shown("{Some(1), None}") == "{None, Some(1)}"
+  check shown("{}.put(2, \"x\").put(1, \"y\")") == "{1: \"y\", 2: \"x\"}"
+  check shown("{1, 2} == {2, 1} && [1, 2] != [2, 1]") == "true"
+
+example failures_have_codes
+  check shown("\"a\" + \"b\"") == "error[E402] wrong kind of value for +"
+  check shown("{}.put(1, 2)[3]") == "error[E404] missing key 3"
+  check shown("[1][1]") == "error[E405] index out of range: 1"
+  check shown("None.unwrap()") == "error[E406] unwrap of None"
+  check shown("Err(\"e\").unwrap()") == "error[E407] unwrap of Err(\"e\")"
