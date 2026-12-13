@@ -24,21 +24,21 @@ The spec language borrows from languages that were always "beyond code":
 - **Alloy:** bounded instance finding, so you can ask a spec "show me an example of X" before anything is built.
 - **Dafny and Event-B:** pre/postconditions, and refinement as the relation between an abstract spec and a concrete system.
 
-## Why no check asks a model
+## No check asks a model
 
-A spec written partly in prose and checked by agents has the right premise and the wrong mechanics. Almost every mechanism asks a model for a judgment, so the guarantees are only as strong as the model.
+Every question on the verdict path has a mechanical answer. If a model had to judge, the guarantees would only be as strong as the model.
 
-| Concern | Prose spec, checked by agents | JuLang |
-| --- | --- | --- |
-| Spec text | Formal shapes filled with prose (`effect: "..."`) | Formal logic only; no clause has free-text meaning |
-| Who checks the implementation | A verifier agent writes tests from the prose | Oracles are derived mechanically from the spec: postconditions, a reference interpreter, invariants |
-| Behaviour stability across rebuilds | Lock-file snapshots of past builds | Determinacy is checked on the spec, so every valid rebuild behaves the same |
-| Ambiguity detection | An LLM reads the spec | Vacuity, determinacy and exhaustiveness checks by solver and model checker |
-| Bug triage | A diagnostics agent guesses "implementation bug" or "spec defect" | Trace checking: is the observed trace allowed by the spec? The answer is yes or no |
-| Fixing implementation bugs | Agent hot-swaps production code | Evict the entry and rematerialize through the same gate; rollout follows deploy policy |
-| Design rationale | `rationale "..."` prose that also changed the hash and the prompt | No prose in source; names, structured references, approval records |
-| Rules that need world knowledge ("no phishing domains") | Free text | `oracle` declarations: typed, versioned external facts |
-| Cache key | Includes a lock file the build rewrites, so the cache never hits | Includes only inputs the build never writes |
+| Question | How JuLang answers it |
+| --- | --- |
+| What does a clause mean? | Formal logic only; no clause has free-text meaning |
+| Does an implementation meet the spec? | Oracles derived mechanically from the spec: postconditions, a reference interpreter, invariants |
+| Does a rebuild behave the same? | Determinacy is checked on the spec, so every valid rebuild behaves the same |
+| Is the spec ambiguous? | Vacuity, determinacy and exhaustiveness checks by solver and model checker |
+| Is a production failure a bug in the implementation or in the spec? | Trace checking: is the observed trace allowed by the spec? The answer is yes or no |
+| How is an implementation bug fixed? | Evict the entry and rematerialize through the same gate; rollout follows deploy policy |
+| Where does design rationale go? | Not in source: names, structured references and approval records |
+| What about rules that need world knowledge, such as "no phishing domains"? | `oracle` declarations: typed, versioned external facts |
+| What is the cache key? | Only inputs the build never writes |
 
 ## The model of software
 
@@ -554,7 +554,7 @@ Runtime failures (a capability failing in a way the spec doesn't handle, a budge
 
 ### Changing a spec
 
-Every spec change is classified mechanically, using the classification from `julang.md` revision 3:
+Every spec change is classified mechanically:
 - **refines** (safe for every client): weaker preconditions, stronger postconditions, tighter budgets, fewer failures;
 - **breaking**, with a counterexample;
 - **incomparable**, with counterexamples both ways;
@@ -859,4 +859,3 @@ JuLang v1 targets software whose behaviour can be stated exactly: services, CLIs
 - **Unison, Nix and Bazel** for content-addressed code and builds, and shared caches.
 - **Smithy and TypeSpec** for interface definitions as the source of wire formats.
 - **WASI and the component model** for capability-based sandboxing.
-- **An earlier JuLang design** (revision 3, in this repository's history) for receipts, change classification, approval records and the no-comments rule.
