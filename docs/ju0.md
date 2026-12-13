@@ -7,7 +7,7 @@ The spec of ju0 is in [`spec/ju0/`](../spec/ju0). It is written in JuLang, and i
 | File | Defines |
 | --- | --- |
 | `lexer.ju` | Characters to tokens, including the layout tokens `TNewline`, `TIndent` and `TDedent`, and the comment ban |
-| `syntax.ju` | The syntax tree, the canonical token form of every tree (`emit`), well-formedness, and `parse` as the inverse of `emit` |
+| `syntax.ju` | The syntax tree, the canonical token form of every tree (`emit`), well-formedness, and a parser with theorems that it inverts `emit` |
 | `eval.ju` | Values and their total order, loading and static checks, type boundaries and refinements, evaluation, action steps, built-in methods, examples, error messages |
 | `cli.ju` | What `check` and `run` print for a list of source files, exact output formats, exit codes, and the end-to-end acceptance examples |
 | `main.ju` | The command line: `ju0 check <file>...` and `ju0 run <file>...`, reading the files, and usage errors |
@@ -86,7 +86,7 @@ The acceptance tests are the examples:
 
 **Stage 1: ju0 runs specs.** `ju0 check` runs the examples of any spec in the subset, and `ju0 run` drives its actions. JuLang can now describe small state machines, and every new spec in the subset is executable.
 
-**Stage 2: ju0 checks its own logic.** The ju0 spec is written in the subset, except `main.ju`, whose surface needs capabilities. ju0 already loads every other module, runs all of `lexer.ju`'s examples, and evaluates `eval.ju`'s constants (`make self`). What remains is the declarative `parse` in `syntax.ju`: every example that parses fails with E419. The next step is a constructive parser written in the subset, which replaces the declarative `parse`. The current definition becomes theorems about it: it inverts `emit`, and it fails at the first token no well-formed module can continue with.
+**Stage 2: ju0 checks its own logic (done).** The ju0 spec is written in the subset, except `main.ju`, whose surface needs capabilities. `make self` has ju0 run the spec's own examples: the lexer's, the parser's, and the end-to-end examples of `cli.ju`, which lex, parse, load and run programs with the lexer, parser and evaluator written in JuLang. The parser in `syntax.ju` is constructive. Its declarative definition is now a theorem about it: `parse` inverts `emit`, and fails at the first token no well-formed module can continue with. Until a solver exists, testing links the two. The parser must pass every `syntax.ju` example, and must invert `emit` on a module that uses every form.
 
 After that, ju1 is specified in JuLang, materialized by agents, and checked by ju0 running ju1's examples. From there the toolchain grows as the design describes.
 
