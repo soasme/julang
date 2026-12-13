@@ -41,6 +41,29 @@ ok   stops_at_ten
 examples: 2, failed: 0
 ```
 
+## Install
+
+Download ju0 for your platform from the [latest release](https://github.com/soasme/julang/releases/latest):
+
+| Platform | Archive |
+| --- | --- |
+| Linux, x86-64 | `ju0-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux, Arm64 | `ju0-<version>-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS, Intel | `ju0-<version>-x86_64-apple-darwin.tar.gz` |
+| macOS, Apple silicon | `ju0-<version>-aarch64-apple-darwin.tar.gz` |
+| Windows, x86-64 | `ju0-<version>-x86_64-pc-windows-msvc.zip` |
+| Windows, Arm64 | `ju0-<version>-aarch64-pc-windows-msvc.zip` |
+
+For example, on Linux:
+
+```
+curl -sSfLO https://github.com/soasme/julang/releases/download/v0.1.0/ju0-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf ju0-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+./ju0 check counter.ju
+```
+
+Every binary passed the conformance cases on its platform before it was published.
+
 ## What runs today
 
 [ju0](docs/ju0.md) is the bootstrap interpreter. It runs a spec's examples and lets you drive its actions line by line. ju0 is itself specified in JuLang, in [`spec/ju0/`](spec/ju0), and this repository treats its own implementation the way the language treats every implementation:
