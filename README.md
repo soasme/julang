@@ -1,6 +1,5 @@
 # JuLang
 
-[![Status: pre-1.0](https://img.shields.io/badge/status-pre--1.0-orange)](docs/design.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 **A language where the spec is the program, and the implementation is a cache.**
@@ -41,8 +40,6 @@ ok   counts_up
 ok   stops_at_ten
 examples: 2, failed: 0
 ```
-
-JuLang is pre-1.0. The language, the tools and their output may change in any release.
 
 ## What runs today
 

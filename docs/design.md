@@ -1,6 +1,6 @@
 # JuLang design: the spec is the program
 
-Draft, December 2026. Everything here may change before 1.0; [ju0](ju0.md) is the part that runs today.
+[ju0](ju0.md) is the part of this design that runs today.
 
 ## Thesis
 
