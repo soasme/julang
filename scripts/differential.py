@@ -74,7 +74,7 @@ def main():
         for _ in range(count):
             checking = rng.random() < 0.5
             src = mutate(rng, rng.choice(texts)) if checking else rng.choice(texts)
-            pathlib.Path(tmp, "case.ju").write_text(src)
+            pathlib.Path(tmp, "case.ju").write_bytes(src.encode())
             if checking:
                 code, out, err = run([ju0, "check", "case.ju"], tmp)
                 call = f"check_sources(one(\"case.ju\", {quote(src)}))"
