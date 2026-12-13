@@ -1,10 +1,10 @@
 SPEC = spec/ju0
+PYTHON ?= python3
 CACHE = cache/ju0
 JU0 = $(CACHE)/target/release/ju0
 # the cache key: what the entry in $(CACHE) must have been materialized from
-KEY = $(shell cat $(SPEC)/*.ju | shasum -a 256 | cut -c1-16)
+KEY = $(shell $(PYTHON) -c "import glob, hashlib; print(hashlib.sha256(b''.join(open(f, 'rb').read() for f in sorted(glob.glob('$(SPEC)/*.ju')))).hexdigest()[:16])")
 VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' $(CACHE)/Cargo.toml)
-PYTHON ?= python3
 
 .PHONY: check key current build conformance release fetch
 
