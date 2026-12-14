@@ -134,9 +134,13 @@ record Traced
   uncalled: Seq[String]
 
 record Walk
-  found: Option[Found]
   calls: Seq[Call]
   seed: Nat
+
+record Seen
+  st: Map[String, Value]
+  text: String
+  stop: Bool
 
 record Step
   call: Option[Call]
@@ -150,14 +154,18 @@ def op_of(p: Program, n: String) -> OpInfo = p.ops.get(n).unwrap()
 
 def unscoped(x: EvalError) -> EvalError = match x { HoleReached(n, _) => HoleReached(n, []), _ => x }
 
-def run_call(p: Program, c: Call, st: Map[String, Value]) -> Result[Map[String, Value], String] =
+def see(p: Program, c: Call, st: Map[String, Value]) -> Seen =
   match bind_params(p, c.op, op_of(p, c.op).params, Args { values: c.args.map(a => a.value), names: [], named: false, st }) {
-    Err(_) => Ok(st),
+    Err(x) => Seen { st, text: error_message(x), stop: false },
     Ok(env) => (match run_op(p, c.op, op_of(p, c.op), env, st) {
-      Ok(o) => Ok(o.st),
-      Err(x) => Err(error_message(unscoped(x)))
+      Ok(o) => Seen { st: o.st, text: show(o.value), stop: false },
+      Err(x) => Seen { st, text: error_message(unscoped(x)), stop: true }
     })
   }
+
+def run_call(p: Program, c: Call, st: Map[String, Value]) -> Result[Map[String, Value], String] =
+  let x = see(p, c, st)
+  if x.stop then Err(x.text) else Ok(x.st)
 
 def take_step(p: Program, names: Seq[String], st: Map[String, Value], s: Nat) -> Step =
   let n = names[roll(s, names.len)]
@@ -169,26 +177,38 @@ def take_step(p: Program, names: Seq[String], st: Map[String, Value], s: Nat) ->
     Err(msg) => Step { call: Some(c), st, error: Some(msg), seed: xs.seed }
   })
 
-def walk(p: Program, names: Seq[String], st: Map[String, Value], k: Nat, calls: Seq[Call], s: Nat) -> Walk =
-  if k >= steps then Walk { found: None, calls, seed: s } else walk_on(p, names, k, calls, take_step(p, names, st, s))
+def walk(p: Program, names: Seq[String], st: Map[String, Value], k: Nat, calls: Seq[Call], s: Nat, most: Nat) -> Walk =
+  if k >= most then Walk { calls, seed: s } else walk_on(p, names, k, calls, take_step(p, names, st, s), most)
 
-def walk_on(p: Program, names: Seq[String], k: Nat, calls: Seq[Call], x: Step) -> Walk =
+def walk_on(p: Program, names: Seq[String], k: Nat, calls: Seq[Call], x: Step, most: Nat) -> Walk =
   let made = calls ++ (match x.call { Some(c) => [c], None => [] })
-  match x.error {
-    Some(msg) => Walk { found: Some(Found { calls: made, error: msg }), calls: made, seed: x.seed },
-    None => walk(p, names, x.st, k + 1, made, x.seed)
-  }
+  if x.error.is_some then Walk { calls: made, seed: x.seed } else walk(p, names, x.st, k + 1, made, x.seed, most)
 
-def search(p: Program, names: Seq[String], t: Nat, s: Nat, called: Set[String]) -> Traced =
+def search(p: Program, q: Option[Program], most: Nat, names: Seq[String], t: Nat, s: Nat, called: Set[String]) -> Traced =
   (if t >= traces || names.len == 0 then Traced { found: None, traces: t, uncalled: names.filter(n => !called.contains(n)) }
-  else search_on(p, names, t, walk(p, names, p.initial, 0, [], s), called))
+  else search_on(p, q, most, names, t, walk(p, names, p.initial, 0, [], s, most), called))
 
-def search_on(p: Program, names: Seq[String], t: Nat, w: Walk, called: Set[String]) -> Traced =
+def search_on(p: Program, q: Option[Program], most: Nat, names: Seq[String], t: Nat, w: Walk, called: Set[String]) -> Traced =
   let now = called_ops(called, w.calls)
-  match w.found {
-    Some(f) => Traced { found: Some(shrink(p, f, 0)), traces: t + 1, uncalled: names.filter(n => !now.contains(n)) },
-    None => search(p, names, t + 1, next_seed(w.seed), now)
+  match judged(p, q, w.calls) {
+    Some(f) => Traced { found: Some(shrink(p, q, f, 0)), traces: t + 1, uncalled: names.filter(n => !now.contains(n)) },
+    None => search(p, q, most, names, t + 1, next_seed(w.seed), now)
   }
+
+def judged(p: Program, q: Option[Program], cs: Seq[Call]) -> Option[Found] =
+  match q { Some(r) => apart(p, r, cs, 0, p.initial, r.initial), None => replay(p, cs, p.initial, []) }
+
+def apart(p: Program, q: Program, cs: Seq[Call], i: Nat, sp: Map[String, Value], sq: Map[String, Value]) -> Option[Found] =
+  if i >= cs.len then None else apart_on(p, q, cs, i, see(p, cs[i], sp), see(q, cs[i], sq))
+
+def apart_on(p: Program, q: Program, cs: Seq[Call], i: Nat, a: Seen, b: Seen) -> Option[Found] =
+  (if a.text != b.text then Some(Found { calls: cs.slice(0, i + 1), error: "told apart" })
+  else if a.stop || b.stop then None
+  else apart(p, q, cs, i + 1, a.st, b.st))
+
+def last_seen(p: Program, cs: Seq[Call], st: Map[String, Value]) -> String =
+  let x = see(p, cs[0], st)
+  if cs.len == 1 then x.text else last_seen(p, cs.slice(1, cs.len), x.st)
 
 def called_ops(s: Set[String], cs: Seq[Call]) -> Set[String] =
   if cs.len == 0 then s else called_ops(s.add(cs[0].op), cs.slice(1, cs.len))
@@ -202,27 +222,34 @@ def replay(p: Program, calls: Seq[Call], st: Map[String, Value], done: Seq[Call]
 
 def without(xs: Seq[Call], i: Nat) -> Seq[Call] = xs.slice(0, i) ++ xs.slice(i + 1, xs.len)
 
-def shrink(p: Program, f: Found, i: Nat) -> Found =
-  if i >= f.calls.len then narrow(p, f, 0, 0) else shrink_on(p, f, i, replay(p, without(f.calls, i), p.initial, []))
+def shrink(p: Program, q: Option[Program], f: Found, i: Nat) -> Found =
+  if i >= f.calls.len then narrow(p, q, f, 0, 0) else shrink_on(p, q, f, i, judged(p, q, without(f.calls, i)))
 
-def shrink_on(p: Program, f: Found, i: Nat, shorter: Option[Found]) -> Found =
-  if shorter.any(g => g.error == f.error) then shrink(p, shorter.unwrap(), 0) else shrink(p, f, i + 1)
+def shrink_on(p: Program, q: Option[Program], f: Found, i: Nat, shorter: Option[Found]) -> Found =
+  if shorter.any(g => g.error == f.error) then shrink(p, q, shorter.unwrap(), 0) else shrink(p, q, f, i + 1)
 
 def with_arg(cs: Seq[Call], j: Nat, k: Nat, v: Value) -> Seq[Call] =
   cs.slice(0, j) ++ [Call { op: cs[j].op, args: with_value(cs[j].args, k, v) }] ++ cs.slice(j + 1, cs.len)
 
-def narrow(p: Program, f: Found, j: Nat, k: Nat) -> Found =
+def narrow(p: Program, q: Option[Program], f: Found, j: Nat, k: Nat) -> Found =
   (if j >= f.calls.len then f
-  else if k >= f.calls[j].args.len then narrow(p, f, j + 1, 0)
-  else narrow_to(p, f, j, k, smaller(p, f.calls[j].args[k].value).filter(v => coerce(p, op_of(p, f.calls[j].op).params[k].ty, v).is_ok)))
+  else if k >= f.calls[j].args.len then narrow(p, q, f, j + 1, 0)
+  else narrow_to(p, q, f, j, k, smaller(p, f.calls[j].args[k].value).filter(v => coerce(p, op_of(p, f.calls[j].op).params[k].ty, v).is_ok)))
 
-def narrow_to(p: Program, f: Found, j: Nat, k: Nat, vs: Seq[Value]) -> Found =
-  if vs.len == 0 then narrow(p, f, j, k + 1) else narrow_on(p, f, j, k, vs, replay(p, with_arg(f.calls, j, k, vs[0]), p.initial, []))
+def narrow_to(p: Program, q: Option[Program], f: Found, j: Nat, k: Nat, vs: Seq[Value]) -> Found =
+  if vs.len == 0 then narrow(p, q, f, j, k + 1) else narrow_on(p, q, f, j, k, vs, judged(p, q, with_arg(f.calls, j, k, vs[0])))
 
-def narrow_on(p: Program, f: Found, j: Nat, k: Nat, vs: Seq[Value], g: Option[Found]) -> Found =
-  if g.any(x => x.error == f.error) then shrink(p, g.unwrap(), 0) else narrow_to(p, f, j, k, vs.slice(1, vs.len))
+def narrow_on(p: Program, q: Option[Program], f: Found, j: Nat, k: Nat, vs: Seq[Value], g: Option[Found]) -> Found =
+  if g.any(x => x.error == f.error) then shrink(p, q, g.unwrap(), 0) else narrow_to(p, q, f, j, k, vs.slice(1, vs.len))
 
-def explore(p: Program) -> Traced = search(p, p.ops.keys.to_seq, 0, 1, {})
+def explore(p: Program) -> Traced = search(p, None, steps, p.ops.keys.to_seq, 0, 1, {})
+
+def told(p: Program, q: Program, most: Nat) -> Option[Told] =
+  (if most > steps then None
+  else match search(p, Some(q), most, p.ops.keys.to_seq, 0, 1, {}).found {
+    Some(f) => Some(Told { calls: f.calls, was: last_seen(p, f.calls, p.initial), now: last_seen(q, f.calls, q.initial) }),
+    None => told(p, q, most + 1)
+  })
 
 record Tried
   name: String
@@ -322,13 +349,19 @@ const leaky_src: String = "module m\nstate volatile\n  n: Nat = 0\naction add(by
 const dividing_src: String = "module m\nstate volatile\n  n: Nat = 1\naction bump() -> Nat\n  otherwise =>\n    n' = n + 1\n    n'\nquery div(by: Nat) -> Nat\n  otherwise => n / by\n"
 
 def stuck(p: Program, f: Found, i: Nat) -> Bool =
-  i >= f.calls.len || (!replay(p, without(f.calls, i), p.initial, []).any(g => g.error == f.error) && stuck(p, f, i + 1))
+  i >= f.calls.len || (!judged(p, None, without(f.calls, i)).any(g => g.error == f.error) && stuck(p, f, i + 1))
 
 record Boundary
   item: String
   was: String
   now: String
   pinned: Bool
+  told: Option[Told]
+
+record Told
+  calls: Seq[Call]
+  was: String
+  now: String
 
 def flip(k: TokenKind) -> Option[TokenKind] =
   match k { TSym("<") => Some(sym("<=")), TSym("<=") => Some(sym("<")), TSym(">") => Some(sym(">=")), TSym(">=") => Some(sym(">")), _ => None }
@@ -369,25 +402,33 @@ def comparison(ks: Seq[TokenKind], k: Nat) -> String = render_tokens(ks.slice(fr
 def reparsed(h: Header, ks: Seq[TokenKind]) -> Option[Item] =
   match parse((emit_header(h) ++ ks ++ [TEnd]).map(k => Token { kind: k, pos: Pos { line: 1, column: 1 } })) { Ok(m) => m.items.get(0), Err(_) => None }
 
+record Base
+  ms: Seq[Module]
+  program: Program
+  outcomes: Option[Seq[Outcome]]
+
 def boundaries(ms: Seq[Module]) -> Seq[Boundary] =
-  let base = outcomes(ms)
-  flat(upto(ms[0].items.len, []).filter(j => !tested(ms[0].items[j])).map(j => item_boundaries(ms, base, j) ++ guard_boundaries(ms, base, j)))
+  let base = Base { ms, program: load(ms).unwrap(), outcomes: outcomes(ms) }
+  flat(upto(ms[0].items.len, []).filter(j => !tested(ms[0].items[j])).map(j => item_boundaries(base, j) ++ guard_boundaries(base, j)))
+
+def changed_boundary(b: Base, item: String, was: String, now: String, changed: Option[Seq[Module]]) -> Boundary =
+  let same = changed.any(ms => outcomes(ms) == b.outcomes)
+  Boundary { item, was, now, pinned: !same, told: (if same then told(b.program, load(changed.unwrap()).unwrap(), 1) else None) }
 
 def with_item(ms: Seq[Module], j: Nat, i: Item) -> Seq[Module] =
   [Module { ..ms[0], items: ms[0].items.slice(0, j) ++ [i] ++ ms[0].items.slice(j + 1, ms[0].items.len) }] ++ ms.slice(1, ms.len)
 
-def item_boundaries(ms: Seq[Module], base: Option[Seq[Outcome]], j: Nat) -> Seq[Boundary] =
-  let ks = emit_item(ms[0].items[j])
-  flat(upto(ks.len, []).map(k => match flip(ks[k]) { Some(t) => [boundary_at(ms, base, j, ks, k, ks.slice(0, k) ++ [t] ++ ks.slice(k + 1, ks.len))], None => [] }))
+def item_boundaries(b: Base, j: Nat) -> Seq[Boundary] =
+  let ks = emit_item(b.ms[0].items[j])
+  flat(upto(ks.len, []).map(k => match flip(ks[k]) { Some(t) => [boundary_at(b, j, ks, k, ks.slice(0, k) ++ [t] ++ ks.slice(k + 1, ks.len))], None => [] }))
 
-def boundary_at(ms: Seq[Module], base: Option[Seq[Outcome]], j: Nat, ks: Seq[TokenKind], k: Nat, flipped: Seq[TokenKind]) -> Boundary =
-  let same = (match reparsed(ms[0].header, flipped) { Some(i) => outcomes(with_item(ms, j, i)) == base, None => false })
-  Boundary { item: item_label(ms[0].items[j]), was: comparison(ks, k), now: comparison(flipped, k), pinned: !same }
+def boundary_at(b: Base, j: Nat, ks: Seq[TokenKind], k: Nat, flipped: Seq[TokenKind]) -> Boundary =
+  changed_boundary(b, item_label(b.ms[0].items[j]), comparison(ks, k), comparison(flipped, k), reparsed(b.ms[0].header, flipped).map(i => with_item(b.ms, j, i)))
 
-def guard_boundaries(ms: Seq[Module], base: Option[Seq[Outcome]], j: Nat) -> Seq[Boundary] =
-  match ms[0].items[j] {
+def guard_boundaries(b: Base, j: Nat) -> Seq[Boundary] =
+  match b.ms[0].items[j] {
     IOp(k, n, ps, t, lets, arms) => flat(upto(arms.len, []).map(a => match arms[a].guard {
-      Some(g) => [Boundary { item: item_label(ms[0].items[j]), was: render_tokens([kw("when")] ++ emit_expr(g)), now: "left out", pinned: outcomes(with_item(ms, j, IOp(k, n, ps, t, lets, arms.slice(0, a) ++ arms.slice(a + 1, arms.len)))) != base }],
+      Some(g) => [changed_boundary(b, item_label(b.ms[0].items[j]), render_tokens([kw("when")] ++ emit_expr(g)), "left out", Some(with_item(b.ms, j, IOp(k, n, ps, t, lets, arms.slice(0, a) ++ arms.slice(a + 1, arms.len)))))],
       None => []
     })),
     _ => []
@@ -426,13 +467,24 @@ example a_counterexample_names_its_values
 example the_seed_steps_deterministically
   check next_seed(1) == 7806831264735756412 && roll(1, 7) == 2
 
+const capped_src: String = "module m\nstate volatile\n  n: Nat = 0\naction add(by: Nat) -> Nat\n  when n + by > 10 => n\n  otherwise =>\n    n' = n + by\n    n'\ninvariant small: n <= 10\n"
+
 const stops_src: String = "module m\nstate volatile\n  n: Nat = 0\naction inc() -> Nat\n  when n >= 2 => n\n  otherwise =>\n    n' = n + 1\n    n'\nquery big() -> Bool\n  otherwise => n > 5\nexample stops\n  check inc() == 1\n  check inc() == 2\n  check inc() == 2\n"
 
 example examples_pin_boundaries
   check boundaries([parse(lex(stops_src).unwrap()).unwrap()]) == [
-    Boundary { item: "action inc", was: "n >= 2", now: "n > 2", pinned: true },
-    Boundary { item: "action inc", was: "when n >= 2", now: "left out", pinned: true },
-    Boundary { item: "query big", was: "n > 5", now: "n >= 5", pinned: false }
+    Boundary { item: "action inc", was: "n >= 2", now: "n > 2", pinned: true, told: None },
+    Boundary { item: "action inc", was: "when n >= 2", now: "left out", pinned: true, told: None },
+    Boundary { item: "query big", was: "n > 5", now: "n >= 5", pinned: false, told: None }
+  ]
+
+def add_by(v: Int) -> Seq[Call] = [Call { op: "add", args: [FieldValue { name: "by", value: VInt(v) }] }]
+
+example a_trace_tells_a_flip_apart
+  check boundaries([parse(lex(capped_src).unwrap()).unwrap()]).map(b => b.told) == [
+    Some(Told { calls: add_by(10), was: "10", now: "0" }),
+    Some(Told { calls: add_by(100), was: "0", now: "error[E412] invariant small violated" }),
+    Some(Told { calls: add_by(10), was: "10", now: "error[E412] invariant small violated" })
   ]
 
 example draws_and_shrinks_reach_every_part

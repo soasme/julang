@@ -45,8 +45,10 @@ traces: 100, failed: 0
 $ ju0 boundaries tests/conformance/counter.ju
 unpinned in action inc: n + by > 10
   could be: n + by >= 10
+  inc(by: 10) gives 10, could give 0
 unpinned in invariant small: n <= 10
   could be: n < 10
+  inc(by: 10) gives 10, could give error[E412] invariant small violated
 boundaries: 3, unpinned: 2
 ```
 

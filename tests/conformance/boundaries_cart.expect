@@ -3,12 +3,25 @@ exit 1
 --- stdout
 unpinned in type Qty: self <= 10
   could be: self < 10
+  add(item: "", qty: 10) gives 1, could give error[E411] value 10 violates the refinement of Qty
 unpinned in action add: lines.len >= 3
   could be: lines.len > 3
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0) gives 3, could give 4
 unpinned in action add: when lines.len >= 3
   could be: left out
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0) gives 3, could give 4
 unpinned in invariant small: total() <= 30
   could be: total() < 30
 unpinned in step property lines_only_grow: lines'.len >= lines.len
   could be: lines'.len > lines.len
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0) gives 3, could give error[E422] step property lines_only_grow violated
 boundaries: 5, unpinned: 5

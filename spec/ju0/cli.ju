@@ -6,7 +6,7 @@ module ju0.cli
 use ju0.lexer.{Pos, LexError, LexErrorKind, lex, join, join_sep, nat_text}
 use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text}
 use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, load, eval, run_check, show, error_message, error_text}
-use ju0.explore.{Traced, Tried, Boundary, explore, tried, call_text, boundaries}
+use ju0.explore.{Traced, Tried, Boundary, Told, explore, tried, call_text, boundaries}
 
 record CliOutput
   exit_code: Nat
@@ -142,7 +142,13 @@ def explore_sources(ss: Seq[Source]) -> CliOutput =
     Ok(p) => explore_report(tried(p), explore(p))
   }
 
-def boundary_lines(b: Boundary) -> String = if b.pinned then "" else "unpinned in " ++ b.item ++ ": " ++ b.was ++ "\n  could be: " ++ b.now ++ "\n"
+def boundary_lines(b: Boundary) -> String = if b.pinned then "" else "unpinned in " ++ b.item ++ ": " ++ b.was ++ "\n  could be: " ++ b.now ++ "\n" ++ told_lines(b.told)
+
+def told_lines(t: Option[Told]) -> String =
+  match t {
+    Some(x) => join(x.calls.slice(0, x.calls.len - 1).map(c => "  " ++ call_text(c) ++ "\n")) ++ "  " ++ call_text(x.calls[x.calls.len - 1]) ++ " gives " ++ x.was ++ ", could give " ++ x.now ++ "\n",
+    None => ""
+  }
 
 def boundaries_report(bs: Seq[Boundary]) -> CliOutput =
   let unpinned = bs.filter(b => !b.pinned).len
@@ -313,6 +319,20 @@ example boundaries_no_example_pins_are_listed
     stdout: "unpinned in type Small: self < 10\n  could be: self <= 10\nboundaries: 1, unpinned: 1\n",
     stderr: ""
   }
+
+example boundaries_show_a_trace_that_tells_them_apart
+  check boundaries_sources(one("m.ju", "module m\nstate volatile\n  n: Nat = 0\naction inc() -> Nat\n  when n > 1 => n\n  otherwise =>\n    n' = n + 1\n    n'\n")).stdout == lines([
+    "unpinned in action inc: n > 1",
+    "  could be: n >= 1",
+    "  inc()",
+    "  inc() gives 2, could give 1",
+    "unpinned in action inc: when n > 1",
+    "  could be: left out",
+    "  inc()",
+    "  inc()",
+    "  inc() gives 2, could give 3",
+    "boundaries: 2, unpinned: 2"
+  ])
 
 example exploring_names_what_never_ran
   check explore_sources(one("m.ju", "module m\ntype Code = String where self.len == 7\nstate volatile\n  n: Nat = 0\naction put(c: Code) -> Nat\n  otherwise =>\n    n' = n + 1\n    n'\nquery get() -> Nat\n  otherwise => n\n")).stdout == "never called: put\ntheorems: 0, failed: 0\ntraces: 100, failed: 0\n"

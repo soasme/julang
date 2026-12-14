@@ -138,18 +138,31 @@ Each comparison and guard in a spec is a decision: is a cart with 3 lines full, 
 $ ju0 boundaries cart.ju
 unpinned in type Qty: self <= 10
   could be: self < 10
+  add(item: "", qty: 10) gives 1, could give error[E411] value 10 violates the refinement of Qty
 unpinned in action add: lines.len >= 3
   could be: lines.len > 3
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0) gives 3, could give 4
 unpinned in action add: when lines.len >= 3
   could be: left out
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0) gives 3, could give 4
 unpinned in invariant small: total() <= 30
   could be: total() < 30
 unpinned in step property lines_only_grow: lines'.len >= lines.len
   could be: lines'.len > lines.len
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0) gives 3, could give error[E422] step property lines_only_grow violated
 boundaries: 5, unpinned: 5
 ```
 
-An example at a boundary pins it. One that adds a fourth line and checks that the cart still has 3 pins the guard of `add`.
+Under each boundary is the shortest trace ju0 found that tells the spec from the changed one: what its last call gives now, and what it could give. The fourth `add` gives 3 because the cart is full; with `>` it would give 4. An example at a boundary pins it, and the trace is that example almost written: one that adds a fourth line and checks that the cart still has 3 pins both the guard of `add` and its comparison. A boundary with no trace, like `total() <= 30` here, is one no trace of 10 calls tells apart. It may change nothing at all, or it may need a longer trace.
 
 ## Generic types
 
