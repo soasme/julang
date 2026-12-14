@@ -16,11 +16,6 @@ def upto(i: Nat, n: Nat) -> Seq[Nat] =
   else if i + 1 == n then [i]
   else upto(i, (i + n) / 2) ++ upto((i + n) / 2, n))
 
-def sum(xs: Seq[Int]) -> Int =
-  (if xs.len == 0 then 0
-  else if xs.len == 1 then xs[0]
-  else sum(xs.slice(0, xs.len / 2)) + sum(xs.slice(xs.len / 2, xs.len)))
-
 example sequences_flatten
   check flat([[1], [], [2, 3]]) == [1, 2, 3]
   check flat([[]]) == [] && flat([["a"]]) == ["a"]
@@ -31,6 +26,3 @@ example sequences_lose_repeats
 
 example ranges_count_up
   check upto(0, 3) == [0, 1, 2] && upto(2, 2) == [] && upto(3, 1) == []
-
-example numbers_sum
-  check sum([]) == 0 && sum([4]) == 4 && sum([1, -2, 3]) == 2

@@ -4,7 +4,7 @@
 
 **A language for writing what software must do, precisely enough to run it.**
 
-In JuLang you write what software is: its data, its states, the actions it takes, what each action must do, and what must never happen. ju0 runs a spec's examples and searches it for bugs that no example covers. ju compiles a spec to a native program.
+In JuLang you write what software is: its data, its states, the actions it takes, what each action must do, and what must never happen. The spec is the only source of truth. An implementation, its source code and its binaries, is a cache: an agent materializes it from the spec in whatever technology suits, and deterministic tools check it against the spec. ju0 runs a spec's examples and searches it for bugs that no example covers.
 
 ```ju
 module counter
@@ -88,8 +88,6 @@ Every binary passed the conformance cases, the spec's own examples and the diffe
 - `make check` also runs a differential test: on generated programs, the entry must print what its spec, run by the entry, says it prints.
 - A release publishes the entry's source, and binaries for Linux, macOS and Windows on x86-64 and Arm64.
 
-[ju](docs/ju.md) is the compiler. It is written in JuLang, in [`spec/ju/`](spec/ju), and makes executables for macOS and Linux on arm64 and x86-64, and WebAssembly modules. It writes each file itself, with no assembler, linker or C library. ju is in progress: so far it compiles defs, consts and examples over `Int`, `Nat`, `Bool`, `String` and `Seq`, and names anything else it can't compile yet. Until ju can compile itself, ju0 runs it: `scripts/ju.py build` compiles a file, and the program prints what `ju0 check` prints.
-
 ```
 make check    # the entry is current, its own tests pass, and it conforms to the spec
 make key      # the cache key of spec/ju0
@@ -104,9 +102,7 @@ make key      # the cache key of spec/ju0
 | [`docs/design.md`](docs/design.md) | The language design: determinacy, evidence, and making precise specs easy |
 | [`docs/ju0.md`](docs/ju0.md) | ju0: what it runs, how its cache works, and how the bootstrap proceeds |
 | [`spec/ju0/`](spec/ju0) | The spec of ju0, the only source of truth for what ju0 does |
-| [`docs/ju.md`](docs/ju.md) | ju, the compiler: what it compiles, how its code works, and how it is bootstrapped |
-| [`spec/ju/`](spec/ju) | The spec of ju, in JuLang |
-| [`std/`](std) | The standard library: JuLang modules ju0's spec, ju's spec and any other spec can use |
+| [`std/`](std) | The standard library: JuLang modules ju0's spec and any other spec can use |
 | [`tests/conformance/`](tests/conformance) | Commands and the exact output the spec requires |
 | `cache/ju0/` | ju0's implementation, generated from its spec and kept outside git |
 

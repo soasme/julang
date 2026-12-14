@@ -1,5 +1,5 @@
 SPEC = spec/ju0
-# the standard library: modules every spec may use, ju0's and ju's included
+# the standard library: modules every spec may use
 STD = std
 LIB = $(STD)/text.ju $(STD)/seq.ju
 PYTHON ?= python3
@@ -14,9 +14,9 @@ VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' $(CACHE)/Cargo.toml)
 STORE = cache
 ENTRY = ju0-$(KEY).tar.gz
 
-.PHONY: check key current build conformance self differential ju mutants release fetch publish
+.PHONY: check key current build conformance self differential mutants release fetch publish
 
-check: conformance self differential ju
+check: conformance self differential
 	$(MAKE) -C $(CACHE) check
 
 key:
@@ -33,26 +33,6 @@ build: current
 # the exact outputs the spec requires, against the entry's binary
 conformance: build
 	$(PYTHON) scripts/conformance.py $(JU0) tests/conformance
-
-# the compiler: each of its modules' examples, each module checked with those it uses, then each
-# case it compiles, run as the target runs it: natively for the host's target, and as WebAssembly
-# wherever node is
-HOST = $(shell uname -sm | tr ' ' :)
-HOST_TARGET = $(patsubst $(HOST)=%,%,$(filter $(HOST)=%,Darwin:arm64=aarch64-apple-darwin Darwin:x86_64=x86_64-apple-darwin Linux:aarch64=aarch64-unknown-linux-gnu Linux:x86_64=x86_64-unknown-linux-gnu))
-JU_MODULES = build macho elf image arm64 x86 machine wasm lower runtime ir front
-JU = $(JU_MODULES:%=spec/ju/%.ju) $(SPEC)/lexer.ju $(SPEC)/syntax.ju $(SPEC)/eval.ju $(SPEC)/explore.ju $(SPEC)/cli.ju $(LIB)
-ju: build
-	for i in $$(seq $(words $(JU_MODULES))); do $(JU0) check $$(echo $(JU) | cut -d' ' -f$$i-) || exit 1; done
-ifneq ($(HOST_TARGET),)
-	$(PYTHON) scripts/ju_conformance.py $(abspath $(JU0)) tests/conformance $(HOST_TARGET)
-else
-	@echo "ju conformance: no native target for this host"
-endif
-ifneq ($(shell node --version 2>/dev/null),)
-	$(PYTHON) scripts/ju_conformance.py $(abspath $(JU0)) tests/conformance wasm32-wasi
-else
-	@echo "ju conformance on wasm32-wasi: skipped, no node"
-endif
 
 CASES ?= 300
 # in hex; the default is the key, so the same spec always gets the same verdict
