@@ -1,0 +1,5 @@
+$ ju0 diff halving.ju halving_guarded.ju
+exit 0
+--- stdout
+refining trace:
+  half(by: 0) gave error[E403] division by zero, now gives 0

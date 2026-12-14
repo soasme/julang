@@ -1,0 +1,5 @@
+module halving
+
+query half(by: Nat) -> Nat
+  when by <= 1 => 0
+  otherwise => 10 / by

@@ -3,5 +3,5 @@ exit 1
 --- stdout
 changed example counts_up: ok
   now: FAIL check failed: inc(by: 3) == 3
-changed trace:
+breaking trace:
   inc(by: 1) gave 1, now gives 2

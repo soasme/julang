@@ -6,7 +6,7 @@ module ju0.cli
 use ju0.lexer.{Pos, LexError, LexErrorKind, lex, join, join_sep, nat_text}
 use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text, fmt}
 use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, EvalError, load, eval, advanced, run_check, show, error_message, error_text, distinct, flat}
-use ju0.explore.{Traced, Tried, Boundary, Told, Found, explore, tried, told, call_text, boundaries, reaching, steps}
+use ju0.explore.{Traced, Tried, Boundary, Told, Found, Rival, Change, is_error, explore, tried, told, call_text, boundaries, reaching, steps}
 
 record CliOutput
   exit_code: Nat
@@ -164,13 +164,15 @@ def changed_lines(old: Program, new: Program, c: Check) -> String =
   let now = run_check(new, c)
   if was.outcome == now.outcome then "" else "changed example " ++ was.name ++ ": " ++ outcome_text(was.outcome) ++ "\n  now: " ++ outcome_text(now.outcome) ++ "\n"
 
+def trace_of(t: Option[Told], kind: String) -> String =
+  match t { Some(x) => kind ++ " trace:\n" ++ told_text(x, " gave ", ", now gives "), None => "" }
+
 def diff_report(old: Program, new: Program) -> CliOutput =
   let examples = join(old.checks.filter(c => is_example(c)).map(c => changed_lines(old, new, c)))
-  let trace = (match told(old, new, 1) {
-    Some(t) => "changed trace:\n" ++ told_text(t, " gave ", ", now gives "),
-    None => ""
-  })
-  CliOutput { exit_code: (if examples ++ trace == "" then 0 else 1), stdout: (if examples ++ trace == "" then "no change found\n" else examples ++ trace), stderr: "" }
+  let breaking = trace_of(told(old, Rival { program: new, want: Breaks }, 1), "breaking")
+  let refining = trace_of(told(old, Rival { program: new, want: Refines }, 1), "refining")
+  let all = examples ++ breaking ++ refining
+  CliOutput { exit_code: (if examples ++ breaking == "" then 0 else 1), stdout: (if all == "" then "no change found\n" else all), stderr: "" }
 
 def diff_sources(ss: Seq[Source]) -> CliOutput =
   match load_sources([ss[0]] ++ ss.slice(2, ss.len)) {
@@ -180,8 +182,6 @@ def diff_sources(ss: Seq[Source]) -> CliOutput =
       Ok(new) => diff_report(old, new)
     })
   }
-
-def is_error(text: String) -> Bool = text.len >= 6 && text.chars.slice(0, 6) == "error[".chars
 
 def pin_body(t: Told) -> String =
   join(t.calls.slice(0, t.calls.len - 1).map(c => (if c.op == "advance" then "  " else "  let r = ") ++ call_text(c) ++ "\n")) ++ "  check " ++ call_text(t.calls[t.calls.len - 1]) ++ " == " ++ t.was ++ "\n"
@@ -397,13 +397,26 @@ example boundaries_show_a_trace_that_tells_them_apart
 
 const one_src: String = "module m\nstate volatile\n  n: Nat = 0\naction inc() -> Nat\n  otherwise =>\n    n' = n + 1\n    n'\nexample one\n  check inc() == 1\n"
 
+const halving_src: String = "module m\nquery half(by: Nat) -> Nat\n"
+
 example diff_shows_changed_behaviour
   let two = Source { path: "b.ju", text: "module m\nstate volatile\n  n: Nat = 0\naction inc() -> Nat\n  otherwise =>\n    n' = n + 2\n    n'\n" }
   check diff_sources([Source { path: "a.ju", text: one_src }, two]) == CliOutput {
     exit_code: 1,
-    stdout: "changed example one: ok\n  now: FAIL check failed: inc() == 1\nchanged trace:\n  inc() gave 1, now gives 2\n",
+    stdout: "changed example one: ok\n  now: FAIL check failed: inc() == 1\nbreaking trace:\n  inc() gave 1, now gives 2\n",
     stderr: ""
   }
+  check diff_sources([Source { path: "a.ju", text: halving_src ++ "  otherwise => 10 / by\n" }, Source { path: "b.ju", text: halving_src ++ "  when by == 0 => 0\n  otherwise => 10 / by\n" }]) == CliOutput {
+    exit_code: 0,
+    stdout: "refining trace:\n  half(by: 0) gave error[E403] division by zero, now gives 0\n",
+    stderr: ""
+  }
+  check diff_sources([Source { path: "a.ju", text: halving_src ++ "  otherwise => 10 / by\n" }, Source { path: "b.ju", text: halving_src ++ "  when by <= 1 => 0\n  otherwise => 10 / by\n" }]).stdout == lines([
+    "breaking trace:",
+    "  half(by: 1) gave 10, now gives 0",
+    "refining trace:",
+    "  half(by: 0) gave error[E403] division by zero, now gives 0"
+  ])
   check diff_sources([Source { path: "a.ju", text: one_src }, Source { path: "a.ju", text: one_src }]) == CliOutput { exit_code: 0, stdout: "no change found\n", stderr: "" }
 
 example pin_writes_the_examples_that_pin_boundaries

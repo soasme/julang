@@ -230,14 +230,14 @@ Say a change to the cart drops the guard `when lines.len >= 3 => lines.len` from
 
 ```
 $ ju0 diff cart.ju cart_new.ju
-changed trace:
+breaking trace:
   add(item: "", qty: 0)
   add(item: "", qty: 0)
   add(item: "", qty: 0)
   add(item: "", qty: 0) gave 3, now gives 4
 ```
 
-No old example notices the change, but the fourth `add` used to give 3 and now gives 4. Whether that is the intended change is a question for the reviewer, and the trace is the evidence.
+No old example notices the change, but the fourth `add` used to give 3 and now gives 4. Whether that is the intended change is a question for the reviewer, and the trace is the evidence. The trace is breaking because the old call gave a value, and a client may have relied on it. A change that only turns failures into values, such as a new guard in front of a division by zero, shows a refining trace instead, and `ju0 diff` exits with 0.
 
 ## Generic types
 

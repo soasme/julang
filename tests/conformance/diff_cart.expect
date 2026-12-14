@@ -1,7 +1,7 @@
 $ ju0 diff cart.ju cart_bug.ju
 exit 1
 --- stdout
-changed trace:
+breaking trace:
   add(item: "", qty: 0)
   add(item: "", qty: 0)
   add(item: "", qty: 0)

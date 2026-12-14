@@ -107,15 +107,22 @@ An example can't check that a call fails, so a boundary where the spec gives an 
 
 `ju0 fmt file.ju` prints a spec in its canonical layout: the canonical token form `emit` gives, one line per statement, two spaces an indent, and a blank line between items, but none between one-line items that start with the same keyword. A line wider than 100 characters breaks at its widest outermost bracket group, one element a line. JuLang has no comments, so formatting loses nothing, and formatted text parses back to the same module.
 
-`ju0 diff old.ju new.ju` shows a change to a spec as changed behaviour. The two first modules share the files that follow. It runs the old spec's examples on the new spec and lists each one whose outcome changes. Then it searches for the shortest trace whose calls give something else in the new spec, the way `ju0 boundaries` does. It exits with 1 when it finds a change:
+`ju0 diff old.ju new.ju` shows a change to a spec as changed behaviour. The two first modules share the files that follow. It runs the old spec's examples on the new spec and lists each one whose outcome changes. Then it searches, the way `ju0 boundaries` does, for the shortest trace of each kind of change. A trace is breaking when the first call that gives something else in the new spec gave a value in the old one; a client may rely on that value. It is refining when that call failed with an error in the old spec and gives a value in the new one, so the change removes a failure and breaks no client that worked. A trace whose first difference is of the other kind doesn't count. ju0 prints a breaking trace and a refining trace, if it finds them; with both, the change is incomparable. It exits with 1 when an example changed or it found a breaking trace, and with 0 for a change that only refines:
 
 ```
 $ ju0 diff tests/conformance/counter.ju tests/conformance/counter_doubled.ju
 changed example counts_up: ok
   now: FAIL check failed: inc(by: 3) == 3
-changed trace:
+breaking trace:
   inc(by: 1) gave 1, now gives 2
+$ ju0 diff tests/conformance/halving.ju tests/conformance/halving_strict.ju
+breaking trace:
+  half(by: 1) gave 10, now gives 0
+refining trace:
+  half(by: 0) gave error[E403] division by zero, now gives 0
 ```
+
+The search is random and bounded, so a change for which ju0 finds no breaking trace may still break a client; ju0 reports what it found, not a proof.
 
 A reviewer who doesn't read the spec's formulas can still review the change from this.
 
