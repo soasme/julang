@@ -11,9 +11,9 @@ VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' $(CACHE)/Cargo.toml)
 STORE = cache
 ENTRY = ju0-$(KEY).tar.gz
 
-.PHONY: check key current build conformance self differential mutants release fetch publish
+.PHONY: check key current build conformance self differential ju mutants release fetch publish
 
-check: conformance self differential
+check: conformance self differential ju
 	$(MAKE) -C $(CACHE) check
 
 key:
@@ -30,6 +30,16 @@ build: current
 # the exact outputs the spec requires, against the entry's binary
 conformance: build
 	$(PYTHON) scripts/conformance.py $(JU0) tests/conformance
+
+# the compiler: its spec's examples, then each case it compiles, run natively; it emits arm64 macOS
+JU = spec/ju/compile.ju $(SPEC)/lexer.ju $(SPEC)/syntax.ju $(SPEC)/eval.ju $(SPEC)/explore.ju $(SPEC)/cli.ju
+ju: build
+	$(JU0) check $(JU)
+ifeq ($(shell uname -sm),Darwin arm64)
+	$(PYTHON) scripts/ju_conformance.py $(abspath $(JU0)) tests/conformance
+else
+	@echo "ju conformance: skipped, ju emits arm64 macOS code only so far"
+endif
 
 CASES ?= 300
 # in hex; the default is the key, so the same spec always gets the same verdict

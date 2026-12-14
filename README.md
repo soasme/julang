@@ -88,6 +88,8 @@ Every binary passed the conformance cases, the spec's own examples and the diffe
 - `make check` also runs a differential test: on generated programs, the entry must print what its spec, run by the entry, says it prints.
 - A release publishes the entry's source, and binaries for Linux, macOS and Windows on x86-64 and Arm64.
 
+[ju](docs/ju.md) is the compiler, and it is just starting. Its spec, in [`spec/ju/`](spec/ju), is written in JuLang and turns a module into native arm64 code for macOS. For now ju0 runs it: `scripts/ju.py build` compiles a file, and the program it makes prints what `ju0 check` prints. ju compiles defs, consts and examples over `Int`, `Nat` and `Bool` so far, and says so for anything else.
+
 ```
 make check    # the entry is current, its own tests pass, and it conforms to the spec
 make key      # the cache key of spec/ju0
@@ -102,6 +104,8 @@ make key      # the cache key of spec/ju0
 | [`docs/design.md`](docs/design.md) | The language design: determinacy, evidence, and making precise specs easy |
 | [`docs/ju0.md`](docs/ju0.md) | ju0: what it runs, how its cache works, and how the bootstrap proceeds |
 | [`spec/ju0/`](spec/ju0) | The spec of ju0, the only source of truth for what ju0 does |
+| [`docs/ju.md`](docs/ju.md) | ju, the compiler: what it compiles, how its code works, and how it is bootstrapped |
+| [`spec/ju/`](spec/ju) | The spec of ju, in JuLang |
 | [`tests/conformance/`](tests/conformance) | Commands and the exact output the spec requires |
 | `cache/ju0/` | The cache entry, outside git |
 

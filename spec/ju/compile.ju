@@ -1,0 +1,400 @@
+module ju.compile
+  owners ju_core
+  edition 2027
+  verify standard
+
+use ju0.lexer.{join, nat_text, quote}
+use ju0.syntax.{Expr, Stmt, Body, Item, Module, Param, Arg, TypeRef, emit_expr, render_tokens}
+use ju0.eval.{Program, Value, Check, flat, item_label}
+use ju0.cli.{Source, load_sources, parse_sources}
+
+record Cx
+  slots: Map[String, Nat]
+  consts: Map[String, Value]
+  defs: Map[String, Seq[Param]]
+
+record Lines
+  code: Seq[String]
+  next: Nat
+  cx: Cx
+
+const word_types: Seq[String] = ["Int", "Nat", "Bool"]
+
+const arithmetic: Seq[String] = ["+", "-", "*", "/", "%"]
+
+const ordering: Seq[String] = ["<", "<=", ">", ">="]
+
+const logical: Seq[String] = ["&&", "||", "==>"]
+
+const most_slots: Nat = 500
+
+const overflow_text: String = "integer outside the 62 bits ju compiles so far"
+
+def upto(i: Nat, n: Nat) -> Seq[Nat] = if i >= n then [] else [i] ++ upto(i + 1, n)
+
+def power16(k: Nat) -> Int = if k == 0 then 1 else 65536 * power16(k - 1)
+
+def chunk(u: Int, k: Nat) -> Nat = (u / power16(k)) % 65536
+
+def fits(t: Int) -> Bool = t >= 0 - 9223372036854775808 && t < 9223372036854775808
+
+def mov_imm(reg: String, t: Int) -> Seq[String] =
+  let u = (if t < 0 then t + 18446744073709551616 else t)
+  (["  movz " ++ reg ++ ", #" ++ nat_text(chunk(u, 0))] ++
+    flat([1, 2, 3].map(k => if chunk(u, k) == 0 then [] else ["  movk " ++ reg ++ ", #" ++ nat_text(chunk(u, k)) ++ ", lsl #" ++ nat_text(16 * k)])))
+
+def word(v: Value) -> Int = match v { VInt(n) => 2 * n + 1, VBool(b) => (if b then 6 else 2), _ => 0 }
+
+def is_word(v: Value) -> Bool = match v { VInt(n) => fits(2 * n + 1), VBool(_) => true, _ => false }
+
+def address(reg: String, label: String) -> Seq[String] =
+  ["  adrp " ++ reg ++ ", " ++ label ++ "@PAGE", "  add " ++ reg ++ ", " ++ reg ++ ", " ++ label ++ "@PAGEOFF"]
+
+def text_at(label: String, s: String, ptr: String, len: String) -> Seq[String] =
+  ["  .section __TEXT,__const", label ++ ":", "  .ascii " ++ quote(s), "  .text"] ++ address(ptr, label) ++ mov_imm(len, s.len)
+
+def fail(at: String, code: String, text: String) -> Seq[String] =
+  text_at(at ++ "m", text, "x0", "x1") ++ text_at(at ++ "c", code, "x2", "x3") ++ ["  b _ju_fail"]
+
+def kind_error(at: String, op: String) -> Seq[String] = fail(at ++ "t", "E402", "wrong kind of value for " ++ op) ++ [at ++ "k:"]
+
+def ints(at: String, op: String) -> Seq[String] = ["  and x9, x0, x1", "  tbnz x9, #0, " ++ at ++ "k"] ++ kind_error(at, op)
+
+def int(at: String, op: String) -> Seq[String] = ["  tbnz x0, #0, " ++ at ++ "k"] ++ kind_error(at, op)
+
+def bool(at: String, op: String) -> Seq[String] = ["  and x9, x0, #3", "  cmp x9, #2", "  b.eq " ++ at ++ "k"] ++ kind_error(at, op)
+
+def unless(at: String, cond: String) -> Seq[String] = ["  b." ++ cond ++ " " ++ at ++ "v"] ++ fail(at ++ "o", "E900", overflow_text) ++ [at ++ "v:"]
+
+def as_bool(cond: String) -> Seq[String] = ["  cset x0, " ++ cond, "  lsl x0, x0, #2", "  orr x0, x0, #2"]
+
+def condition(op: String) -> String =
+  match op { "==" => "eq", "!=" => "ne", "<" => "lt", "<=" => "le", ">" => "gt", _ => "ge" }
+
+def divided(at: String, op: String) -> Seq[String] =
+  (["  asr x9, x0, #1", "  asr x10, x1, #1", "  cbnz x10, " ++ at ++ "z"] ++ fail(at ++ "y", "E403", "division by zero") ++
+    [at ++ "z:", "  sdiv x11, x9, x10", "  msub x12, x11, x10, x9", "  cbz x12, " ++ at ++ "f", "  eor x13, x12, x10", "  tbz x13, #63, " ++ at ++ "f", "  sub x11, x11, #1", "  add x12, x12, x10", at ++ "f:"] ++
+    (if op == "/" then ["  adds x0, x11, x11"] ++ unless(at, "vc") ++ ["  orr x0, x0, #1"] else ["  lsl x0, x12, #1", "  orr x0, x0, #1"]))
+
+def binary(at: String, op: String) -> Seq[String] =
+  (if op == "==" || op == "!=" then ["  cmp x0, x1"] ++ as_bool(condition(op))
+  else if ordering.contains(op) then ints(at ++ "i", op) ++ ["  cmp x0, x1"] ++ as_bool(condition(op))
+  else if op == "+" then ints(at ++ "i", op) ++ ["  sub x9, x0, #1", "  adds x0, x9, x1"] ++ unless(at, "vc")
+  else if op == "-" then ints(at ++ "i", op) ++ ["  subs x0, x0, x1"] ++ unless(at, "vc") ++ ["  orr x0, x0, #1"]
+  else if op == "*" then ints(at ++ "i", op) ++ ["  asr x9, x0, #1", "  sub x10, x1, #1", "  mul x0, x9, x10", "  smulh x11, x9, x10", "  cmp x11, x0, asr #63"] ++ unless(at, "eq") ++ ["  orr x0, x0, #1"]
+  else ints(at ++ "i", op) ++ divided(at, op))
+
+def unary(at: String, op: String) -> Seq[String] =
+  if op == "-" then int(at ++ "i", op) ++ ["  mov x9, #2", "  subs x0, x9, x0"] ++ unless(at, "vc") else bool(at ++ "i", op) ++ ["  eor x0, x0, #4"]
+
+def short(at: String, op: String) -> Seq[String] =
+  match op {
+    "&&" => ["  cmp x0, #2", "  b.eq " ++ at ++ "d"],
+    "||" => ["  cmp x0, #6", "  b.eq " ++ at ++ "d"],
+    _ => ["  cmp x0, #6", "  b.eq " ++ at ++ "r", "  mov x0, #6", "  b " ++ at ++ "d", at ++ "r:"]
+  }
+
+def slot(i: Nat) -> String = "[x29, #" ++ nat_text(16 + 8 * i) ++ "]"
+
+def pushed(cx: Cx, at: String, xs: Seq[Expr]) -> Seq[String] =
+  flat(upto(0, xs.len).map(i => expr(cx, at ++ "_" ++ nat_text(i + 1), xs[i]) ++ ["  str x0, [sp, #-16]!"]))
+
+def depth(op: String) -> Seq[String] =
+  ["  adrp x9, _ju_depth@PAGE", "  ldr x10, [x9, _ju_depth@PAGEOFF]", "  " ++ op ++ " x10, x10, #1", "  str x10, [x9, _ju_depth@PAGEOFF]"]
+
+def called(cx: Cx, at: String, f: String, xs: Seq[Expr]) -> Seq[String] =
+  (pushed(cx, at, xs) ++ flat(upto(0, xs.len).map(i => ["  ldr x" ++ nat_text(xs.len - 1 - i) ++ ", [sp], #16"])) ++
+    ["  adrp x9, _ju_depth@PAGE", "  ldr x10, [x9, _ju_depth@PAGEOFF]", "  mov x11, #10000", "  cmp x10, x11", "  b.lt " ++ at ++ "n"] ++
+    fail(at ++ "q", "E421", "calls to " ++ f ++ " nest deeper than 10000") ++
+    [at ++ "n:"] ++ depth("add") ++ ["  bl _ju_f_" ++ f] ++ depth("sub"))
+
+def ordered(ps: Seq[Param], args: Seq[Arg]) -> Seq[Expr] =
+  if args.all(a => a.name == None) then args.map(a => a.value) else ps.map(p => args.filter(a => a.name == Some(p.name))[0].value)
+
+def expr(cx: Cx, at: String, e: Expr) -> Seq[String] =
+  match e {
+    EInt(n) => mov_imm("x0", 2 * n + 1),
+    EBool(b) => mov_imm("x0", (if b then 6 else 2)),
+    EParen(x) => expr(cx, at, x),
+    EVar(n) => (if n in cx.slots then ["  ldr x0, " ++ slot(cx.slots.get(n).unwrap())] else mov_imm("x0", word(cx.consts.get(n).unwrap()))),
+    EUnary(op, x) => expr(cx, at ++ "_1", x) ++ unary(at, op),
+    EBinary(op, a, b) => (if logical.contains(op) then expr(cx, at ++ "_1", a) ++ bool(at ++ "a", op) ++ short(at, op) ++ expr(cx, at ++ "_2", b) ++ bool(at ++ "b", op) ++ [at ++ "d:"]
+      else expr(cx, at ++ "_1", a) ++ ["  str x0, [sp, #-16]!"] ++ expr(cx, at ++ "_2", b) ++ ["  mov x1, x0", "  ldr x0, [sp], #16"] ++ binary(at, op)),
+    EIf(c, t, f) => expr(cx, at ++ "_1", c) ++ bool(at ++ "i", "if") ++ ["  cmp x0, #6", "  b.ne " ++ at ++ "e"] ++ expr(cx, at ++ "_2", t) ++ ["  b " ++ at ++ "d", at ++ "e:"] ++ expr(cx, at ++ "_3", f) ++ [at ++ "d:"],
+    ECall(EVar(f), args) => called(cx, at, f, ordered(cx.defs.get(f).unwrap(), args)),
+    _ => []
+  }
+
+def boundary(at: String, t: TypeRef) -> Seq[String] =
+  (match t.name {
+    "Int" => ["  tbnz x0, #0, " ++ at ++ "k"],
+    "Nat" => ["  tbz x0, #0, " ++ at ++ "b", "  tbz x0, #63, " ++ at ++ "k", at ++ "b:"],
+    _ => ["  and x9, x0, #3", "  cmp x9, #2", "  b.eq " ++ at ++ "k"]
+  }) ++ text_at(at ++ "m", t.name, "x1", "x2") ++ ["  b _ju_fail_boundary", at ++ "k:"]
+
+def stmts(at: String, ss: Seq[Stmt], i: Nat, l: Lines) -> Lines =
+  (if i >= ss.len then l
+  else stmts(at, ss, i + 1, match ss[i] {
+    SLet(x, e) => Lines { code: l.code ++ expr(l.cx, at ++ "_" ++ nat_text(i + 1), e) ++ ["  str x0, " ++ slot(l.next)], next: l.next + 1, cx: Cx { ..l.cx, slots: l.cx.slots.put(x, l.next) } },
+    SCheck(e) => Lines { ..l, code: l.code ++ checked(l.cx, at ++ "_" ++ nat_text(i + 1), e) },
+    _ => l
+  }))
+
+def checked(cx: Cx, at: String, e: Expr) -> Seq[String] =
+  (expr(cx, at, e) ++ ["  cmp x0, #6", "  b.eq " ++ at ++ "p", "  cmp x0, #2", "  b.ne " ++ at ++ "w"] ++
+    text_at(at ++ "m", "check failed: " ++ render_tokens(emit_expr(e)), "x0", "x1") ++ ["  mov x2, #0", "  b _ju_fail", at ++ "w:"] ++
+    fail(at ++ "x", "E402", "wrong kind of value for check") ++ [at ++ "p:"])
+
+def lets(ss: Seq[Stmt]) -> Nat = ss.filter(s => match s { SLet(_, _) => true, _ => false }).len
+
+def frame(slots: Nat) -> Nat = 16 + 16 * ((slots + 1) / 2)
+
+def function(label: String, size: Nat, body: Seq[String]) -> Seq[String] =
+  (["", "  .p2align 2", label ++ ":", "  sub sp, sp, #" ++ nat_text(size), "  stp x29, x30, [sp]", "  mov x29, sp"] ++ body ++
+    ["  mov sp, x29", "  ldp x29, x30, [sp]", "  add sp, sp, #" ++ nat_text(size), "  ret"])
+
+def numbered(xs: Seq[String], i: Nat, m: Map[String, Nat]) -> Map[String, Nat] = if i >= xs.len then m else numbered(xs, i + 1, m.put(xs[i], i))
+
+def def_code(cx: Cx, n: String, ps: Seq[Param], ret: TypeRef, b: Body) -> Seq[String] =
+  let at = "Lf_" ++ n
+  let own = Cx { ..cx, slots: numbered(ps.map(p => p.name), 0, {}) }
+  let entry = (flat(upto(0, ps.len).map(i => ["  str x" ++ nat_text(i) ++ ", " ++ slot(i)])) ++
+    flat(upto(0, ps.len).map(i => ["  ldr x0, " ++ slot(i)] ++ boundary(at ++ "_p" ++ nat_text(i), ps[i].ty))))
+  let body = (match b {
+    Inline(e) => Lines { code: expr(own, at, e), next: ps.len, cx: own },
+    Block(ss, e) => (match stmts(at ++ "_s", ss, 0, Lines { code: [], next: ps.len, cx: own }) { l => Lines { ..l, code: l.code ++ expr(l.cx, at, e) } })
+  })
+  let size = frame(ps.len + (match b { Inline(_) => 0, Block(ss, _) => lets(ss) }))
+  function("_ju_f_" ++ n, size, entry ++ body.code ++ boundary(at ++ "_r", ret))
+
+def example_code(cx: Cx, k: Nat, n: String, ss: Seq[Stmt]) -> Seq[String] =
+  let at = "Le" ++ nat_text(k)
+  let body = stmts(at, ss, 0, Lines { code: [], next: 0, cx })
+  function("_ju_ex" ++ nat_text(k), frame(lets(ss)),
+    ["  adrp x9, _ju_frame@PAGE", "  str x29, [x9, _ju_frame@PAGEOFF]", "  adr x10, " ++ at ++ "_fail", "  adrp x9, _ju_resume@PAGE", "  str x10, [x9, _ju_resume@PAGEOFF]", "  adrp x9, _ju_depth@PAGE", "  str xzr, [x9, _ju_depth@PAGEOFF]"] ++
+    body.code ++ text_at(at ++ "_ok", "ok   " ++ n ++ "\n", "x0", "x1") ++ ["  bl _ju_out", "  mov x0, #0", "  b " ++ at ++ "_ret", at ++ "_fail:", "  stp x0, x1, [sp, #-16]!", "  str x2, [sp, #-16]!"] ++
+    text_at(at ++ "_no", "FAIL " ++ n ++ ": ", "x0", "x1") ++ ["  bl _ju_out", "  ldr x2, [sp], #16", "  cbz x2, " ++ at ++ "_text", "  str x2, [sp, #-16]!"] ++
+    text_at(at ++ "_e", "error[", "x0", "x1") ++ ["  bl _ju_out", "  ldr x0, [sp], #16", "  mov x1, #4", "  bl _ju_out"] ++
+    text_at(at ++ "_b", "] ", "x0", "x1") ++ ["  bl _ju_out", at ++ "_text:", "  ldp x0, x1, [sp], #16", "  bl _ju_out"] ++
+    text_at(at ++ "_nl", "\n", "x0", "x1") ++ ["  bl _ju_out", "  mov x0, #1", at ++ "_ret:"])
+
+def check_code(cx: Cx, k: Nat, c: Check) -> Seq[String] =
+  match c { CExample(n, ss) => example_code(cx, k, n, ss), CTheorem(_, _) => [] }
+
+def check_call(k: Nat, c: Check) -> Seq[String] =
+  match c {
+    CExample(_, _) => ["  bl _ju_ex" ++ nat_text(k), "  add x19, x19, x0"],
+    CTheorem(n, _) => text_at("Lskip" ++ nat_text(k), "skip " ++ n ++ "\n", "x0", "x1") ++ ["  bl _ju_out"]
+  }
+
+def is_example(c: Check) -> Bool = match c { CExample(_, _) => true, CTheorem(_, _) => false }
+
+def main_code(p: Program) -> Seq[String] =
+  let holes = join(p.holes.map(h => "hole ?" ++ h.name ++ " in " ++ h.item ++ "\n"))
+  let examples = p.checks.filter(c => is_example(c)).len
+  function("_main", 32,
+    ["  str x19, [x29, #16]", "  mov x19, #0"] ++ (if holes == "" then [] else text_at("Lholes", holes, "x0", "x1") ++ ["  bl _ju_out"]) ++
+    flat(upto(0, p.checks.len).map(k => check_call(k, p.checks[k]))) ++
+    text_at("Lsum", "examples: " ++ nat_text(examples) ++ ", failed: ", "x0", "x1") ++ ["  bl _ju_out", "  mov x0, x19", "  bl _ju_out_nat"] ++
+    text_at("Lend", "\n", "x0", "x1") ++ ["  bl _ju_out", "  cmp x19, #0", "  cset x0, ne", "  ldr x19, [x29, #16]"])
+
+const runtime: Seq[String] = [
+  "  .data",
+  "  .p2align 3",
+  "_ju_frame: .quad 0",
+  "_ju_resume: .quad 0",
+  "_ju_depth: .quad 0",
+  "_ju_msg: .space 512",
+  "  .text",
+  "  .p2align 2",
+  "_ju_out:",
+  "  stp x29, x30, [sp, #-16]!",
+  "  mov x29, sp",
+  "  mov x2, x1",
+  "  mov x1, x0",
+  "  mov x0, #1",
+  "  bl _write",
+  "  ldp x29, x30, [sp], #16",
+  "  ret",
+  "  .p2align 2",
+  "_ju_digits:",
+  "  mov x10, #10",
+  "Lju_digit:",
+  "  udiv x11, x0, x10",
+  "  msub x13, x11, x10, x0",
+  "  add x13, x13, #48",
+  "  sub x12, x12, #1",
+  "  strb w13, [x12]",
+  "  mov x0, x11",
+  "  cbnz x0, Lju_digit",
+  "  ret",
+  "  .p2align 2",
+  "_ju_out_nat:",
+  "  stp x29, x30, [sp, #-48]!",
+  "  mov x29, sp",
+  "  add x12, sp, #48",
+  "  bl _ju_digits",
+  "  add x1, sp, #48",
+  "  sub x1, x1, x12",
+  "  mov x0, x12",
+  "  bl _ju_out",
+  "  ldp x29, x30, [sp], #48",
+  "  ret",
+  "  .p2align 2",
+  "_ju_copy:",
+  "  cbz x14, Lju_copied",
+  "  ldrb w15, [x13], #1",
+  "  strb w15, [x12], #1",
+  "  sub x14, x14, #1",
+  "  b _ju_copy",
+  "Lju_copied:",
+  "  ret",
+  "  .p2align 2",
+  "_ju_fail_boundary:",
+  "  mov x16, x0",
+  "  mov x17, x1",
+  "  mov x7, x2",
+  "  adrp x12, _ju_msg@PAGE",
+  "  add x12, x12, _ju_msg@PAGEOFF",
+  "  adrp x13, Lju_value@PAGE",
+  "  add x13, x13, Lju_value@PAGEOFF",
+  "  mov x14, #6",
+  "  bl _ju_copy",
+  "  tbnz x16, #0, Lju_int",
+  "  adrp x13, Lju_true@PAGE",
+  "  add x13, x13, Lju_true@PAGEOFF",
+  "  mov x14, #4",
+  "  cmp x16, #6",
+  "  b.eq Lju_shown",
+  "  adrp x13, Lju_false@PAGE",
+  "  add x13, x13, Lju_false@PAGEOFF",
+  "  mov x14, #5",
+  "  b Lju_shown",
+  "Lju_int:",
+  "  asr x0, x16, #1",
+  "  tbz x0, #63, Lju_plus",
+  "  mov w15, #45",
+  "  strb w15, [x12], #1",
+  "  neg x0, x0",
+  "Lju_plus:",
+  "  mov x6, x12",
+  "  add x12, x12, #24",
+  "  mov x5, x12",
+  "  bl _ju_digits",
+  "  mov x13, x12",
+  "  sub x14, x5, x12",
+  "  mov x12, x6",
+  "Lju_shown:",
+  "  bl _ju_copy",
+  "  adrp x13, Lju_not@PAGE",
+  "  add x13, x13, Lju_not@PAGEOFF",
+  "  mov x14, #10",
+  "  bl _ju_copy",
+  "  mov x13, x17",
+  "  mov x14, x7",
+  "  bl _ju_copy",
+  "  adrp x0, _ju_msg@PAGE",
+  "  add x0, x0, _ju_msg@PAGEOFF",
+  "  sub x1, x12, x0",
+  "  adrp x2, Lju_e410@PAGE",
+  "  add x2, x2, Lju_e410@PAGEOFF",
+  "  b _ju_fail",
+  "  .p2align 2",
+  "_ju_fail:",
+  "  adrp x9, _ju_frame@PAGE",
+  "  ldr x9, [x9, _ju_frame@PAGEOFF]",
+  "  mov sp, x9",
+  "  mov x29, x9",
+  "  adrp x10, _ju_resume@PAGE",
+  "  ldr x10, [x10, _ju_resume@PAGEOFF]",
+  "  br x10",
+  "  .section __TEXT,__const",
+  "Lju_value: .ascii \"value \"",
+  "Lju_true: .ascii \"true\"",
+  "Lju_false: .ascii \"false\"",
+  "Lju_not: .ascii \" is not a \"",
+  "Lju_e410: .ascii \"E410\"",
+  "  .text"
+]
+
+def type_ok(t: TypeRef) -> Bool = word_types.contains(t.name) && t.args.len == 0
+
+def expr_gap(cx: Cx, e: Expr) -> Option[String] =
+  match e {
+    EInt(n) => (if fits(2 * n + 1) then None else Some("integer " ++ nat_text(n))),
+    EBool(_) => None,
+    EParen(x) => expr_gap(cx, x),
+    EVar(n) => (if n in cx.slots || (n in cx.consts && is_word(cx.consts.get(n).unwrap())) then None else Some("name " ++ n)),
+    EUnary(op, x) => (if op == "-" || op == "!" then expr_gap(cx, x) else Some("operator " ++ op)),
+    EBinary(op, a, b) => (if logical.contains(op) || arithmetic.contains(op) || ordering.contains(op) || op == "==" || op == "!=" then first_gap([expr_gap(cx, a), expr_gap(cx, b)]) else Some("operator " ++ op)),
+    EIf(c, t, f) => first_gap([expr_gap(cx, c), expr_gap(cx, t), expr_gap(cx, f)]),
+    ECall(EVar(f), args) => (if !(f in cx.defs) then Some("a call to " ++ f)
+      else if !arity_ok(cx.defs.get(f).unwrap(), args) then Some("the arguments to " ++ f)
+      else first_gap(args.map(a => expr_gap(cx, a.value)))),
+    _ => Some("expression " ++ render_tokens(emit_expr(e)))
+  }
+
+def arity_ok(ps: Seq[Param], args: Seq[Arg]) -> Bool =
+  args.len == ps.len && ps.len <= 8 && (args.all(a => a.name == None) || ps.all(p => args.filter(a => a.name == Some(p.name)).len == 1))
+
+def first_gap(gs: Seq[Option[String]]) -> Option[String] = if gs.len == 0 then None else if gs[0] != None then gs[0] else first_gap(gs.slice(1, gs.len))
+
+def stmts_gap(cx: Cx, ss: Seq[Stmt]) -> Option[String] =
+  (if ss.len == 0 then None
+  else match ss[0] {
+    SLet(x, e) => first_gap([expr_gap(cx, e), stmts_gap(Cx { ..cx, slots: cx.slots.put(x, 0) }, ss.slice(1, ss.len))]),
+    SCheck(e) => first_gap([expr_gap(cx, e), stmts_gap(cx, ss.slice(1, ss.len))]),
+    _ => Some("statements other than let and check")
+  })
+
+def item_gap(cx: Cx, i: Item) -> Option[String] =
+  match i {
+    IDef(n, tps, ps, ret, b) => (if tps.len > 0 || !ps.all(p => type_ok(p.ty)) || !type_ok(ret) then Some("def " ++ n ++ " over types other than Int, Nat and Bool")
+      else match b {
+        Inline(e) => expr_gap(Cx { ..cx, slots: numbered(ps.map(p => p.name), 0, {}) }, e),
+        Block(ss, e) => (if ps.len + lets(ss) > most_slots then Some("def " ++ n ++ " with so many lets") else stmts_gap(Cx { ..cx, slots: numbered(ps.map(p => p.name), 0, {}) }, ss ++ [SCheck(e)]))
+      }),
+    IConst(n, _, _) => (if is_word(cx.consts.get(n).unwrap()) then None else Some("const " ++ n ++ " of a type other than Int, Nat and Bool")),
+    IExample(n, ss) => (if lets(ss) > most_slots then Some("example " ++ n ++ " with so many lets") else stmts_gap(cx, ss)),
+    ITheorem(_, _) => None,
+    _ => Some(item_label(i))
+  }
+
+def def_params(m: Module) -> Map[String, Seq[Param]] = params_from(m.items, 0, {})
+
+def params_from(items: Seq[Item], i: Nat, acc: Map[String, Seq[Param]]) -> Map[String, Seq[Param]] =
+  (if i >= items.len then acc
+  else params_from(items, i + 1, match items[i] { IDef(n, _, ps, _, _) => acc.put(n, ps), _ => acc }))
+
+def program_code(m: Module, p: Program) -> Seq[String] =
+  let cx = Cx { slots: {}, consts: p.consts, defs: def_params(m) }
+  (["  .text", "  .globl _main"] ++ runtime ++
+    flat(m.items.map(i => match i { IDef(n, _, ps, ret, b) => def_code(cx, n, ps, ret, b), _ => [] })) ++
+    flat(upto(0, p.checks.len).map(k => check_code(cx, k, p.checks[k]))) ++ main_code(p))
+
+def compile(src: Source) -> Result[String, String] =
+  match load_sources([src]) {
+    Err(msg) => Err(msg),
+    Ok(p) => (match parse_sources([src], 0, []) {
+      Err(msg) => Err(msg),
+      Ok(ms) => (match first_gap(ms[0].items.map(i => item_gap(Cx { slots: {}, consts: p.consts, defs: def_params(ms[0]) }, i))) {
+        Some(what) => Err("error[E900] " ++ src.path ++ ": ju can't compile " ++ what ++ " yet\n"),
+        None => Ok(join(program_code(ms[0], p).map(l => l ++ "\n")))
+      })
+    })
+  }
+
+example words_tag_values
+  check word(VInt(3)) == 7 && word(VInt(-3)) == -5
+  check word(VBool(true)) == 6 && word(VBool(false)) == 2
+  check fits(9223372036854775807) && !fits(9223372036854775808) && fits(-9223372036854775808)
+  check mov_imm("x0", 7) == ["  movz x0, #7"]
+  check mov_imm("x1", 65537) == ["  movz x1, #1", "  movk x1, #1, lsl #16"]
+  check mov_imm("x0", -1) == ["  movz x0, #65535", "  movk x0, #65535, lsl #16", "  movk x0, #65535, lsl #32", "  movk x0, #65535, lsl #48"]
+
+example compiling_says_what_it_cannot_do_yet
+  check compile(Source { path: "m.ju", text: "module m\nrecord R\n  a: Int\n" }) == Err("error[E900] m.ju: ju can't compile record R yet\n")
+  check compile(Source { path: "m.ju", text: "module m\ndef f(s: String) -> Int = 1\n" }) == Err("error[E900] m.ju: ju can't compile def f over types other than Int, Nat and Bool yet\n")
+  check compile(Source { path: "m.ju", text: "module m\nexample e\n  check [1].len == 1\n" }) == Err("error[E900] m.ju: ju can't compile expression [1].len yet\n")
+  check compile(Source { path: "m.ju", text: "module m\nconst k: Int = 1 / 0\n" }) == Err("error[E307] m.ju: const k failed: division by zero\n")
+  check compile(Source { path: "m.ju", text: "module m\ndef f(x: Int) -> Int = x + 1\nexample e\n  check f(1) == 2\n" }).ok != None

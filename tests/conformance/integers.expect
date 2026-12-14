@@ -1,0 +1,13 @@
+$ ju0 check integers.ju
+exit 1
+--- stdout
+ok   division_floors
+ok   logic_is_lazy
+ok   lets_rebind
+FAIL nats_stay_natural: error[E410] value -1 is not a Nat
+FAIL bools_stay_bools: error[E410] value 1 is not a Bool
+FAIL division_by_zero: error[E403] division by zero
+FAIL kinds_stay_apart: error[E402] wrong kind of value for +
+FAIL checks_need_bools: error[E402] wrong kind of value for check
+FAIL results_are_typed: error[E410] value -4 is not a Nat
+examples: 9, failed: 6

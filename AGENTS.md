@@ -39,6 +39,8 @@ by the task and do not require repeated confirmation.
   of this repository. After a spec change, materialize the spec again as
   `docs/ju0.md` describes, and `make publish` the entry before pushing the
   spec, or CI misses the cache.
+* `spec/ju/` is the compiler. A program it compiles must do what ju0 does on
+  the same file; `make ju` runs the compiled conformance cases to check it.
 * A conformance case in `tests/conformance/` states what the spec requires.
   Derive each expected output from the spec, never from the entry's output.
 * `make check` must pass before push or release unless the user accepts.

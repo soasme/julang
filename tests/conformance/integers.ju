@@ -1,0 +1,53 @@
+module integers
+
+const base: Int = 7
+
+const on: Bool = base > 3
+
+def floor_div(a: Int, b: Int) -> Int = a / b
+
+def floor_mod(a: Int, b: Int) -> Int = a % b
+
+def countdown(n: Nat) -> Nat = if n == 0 then 0 else countdown(n - 1)
+
+def shrink(n: Nat) -> Nat = n - 5
+
+def pick(flag: Bool, a: Int, b: Int) -> Int =
+  let chosen = (if flag then a else b)
+  let chosen = chosen * 2
+  chosen - 1
+
+example division_floors
+  check floor_div(-7, 2) == -4
+  check floor_mod(-7, 2) == 1
+  check floor_div(7, -2) == -4
+  check floor_mod(7, -2) == -1
+  check floor_div(a: 9, b: 3) == 3
+
+example logic_is_lazy
+  check false && 1 / 0 == 1 || on
+  check (false ==> 1 / 0 == 1) && (true || 1 / 0 == 1)
+  check base == 7 && base != 8 && base <= 7 && base >= 7 && -base < 0
+
+example lets_rebind
+  let x = pick(true, 3, 4)
+  let x = x + pick(false, 3, 4)
+  check x == 12
+
+example nats_stay_natural
+  check countdown(-1) == 0
+
+example bools_stay_bools
+  check pick(1, 2, 3) == 3
+
+example division_by_zero
+  check floor_mod(1, 0) == 0
+
+example kinds_stay_apart
+  check 1 + true == 2
+
+example checks_need_bools
+  check base
+
+example results_are_typed
+  check shrink(1) == 0
