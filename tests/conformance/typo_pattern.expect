@@ -1,0 +1,4 @@
+$ ju0 check typo_pattern.ju
+exit 2
+--- stderr
+error[E315] typo_pattern.ju: def warm uses unknown name Rd

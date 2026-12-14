@@ -1,0 +1,5 @@
+module m
+
+enum Color { Red, Green }
+
+def warm(c: Color) -> Bool = match c { Rd => true, _ => false }

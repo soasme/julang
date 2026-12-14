@@ -296,6 +296,9 @@ def item_assign_error(vars: Seq[String], i: Item) -> Option[StaticError] =
 def pattern_names(p: Pattern) -> Seq[String] =
   match p { PBind(n) => [n], PCtor(_, ps) => flat(ps.map(q => pattern_names(q))), _ => [] }
 
+def pattern_ctors(p: Pattern) -> Seq[String] =
+  match p { PCtor(n, ps) => [n] ++ flat(ps.map(q => pattern_ctors(q))), _ => [] }
+
 def free_names(e: Expr, bound: Seq[String]) -> Seq[String] =
   match e {
     EVar(n) => (if bound.contains(strip_prime(n)) then [] else [strip_prime(n)]),
@@ -306,7 +309,7 @@ def free_names(e: Expr, bound: Seq[String]) -> Seq[String] =
     EBinary(_, l, r) => free_names(l, bound) ++ free_names(r, bound),
     ELambda(ps, b) => free_names(b, bound ++ ps),
     EIf(c, a, b) => free_names(c, bound) ++ free_names(a, bound) ++ free_names(b, bound),
-    EMatch(s, arms) => free_names(s, bound) ++ flat(arms.map(a => free_names(a.body, bound ++ pattern_names(a.pattern)))),
+    EMatch(s, arms) => free_names(s, bound) ++ flat(arms.map(a => pattern_ctors(a.pattern) ++ free_names(a.body, bound ++ pattern_names(a.pattern)))),
     ERecord(_, base, fs) => maybe_names(base, bound) ++ flat(fs.map(f => free_names(f.value.get_or(EVar(f.name)), bound))),
     ESeq(xs) => flat(xs.map(x => free_names(x, bound))),
     ESet(xs) => flat(xs.map(x => free_names(x, bound))),

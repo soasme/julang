@@ -338,6 +338,9 @@ example actions_cannot_step_others
 example typos_are_found_before_running
   check check_sources(one("m.ju", "module m\ndef twice(x: Nat) -> Nat = x + y\n")).stderr == "error[E315] m.ju: def twice uses unknown name y\n"
 
+example patterns_name_known_constructors
+  check check_sources(one("m.ju", "module m\nenum Color { Red, Green }\ndef warm(c: Color) -> Bool = match c { Rd => true, _ => false }\n")).stderr == "error[E315] m.ju: def warm uses unknown name Rd\n"
+
 example locals_shadow_state
   check check_sources(one("m.ju", "module m\nstate volatile\n  n: Nat = 0\ndef twice(n: Nat) -> Nat = [1].map(n => n + 1)[0] + n\n")).exit_code == 0
 
