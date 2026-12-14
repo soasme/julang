@@ -1018,6 +1018,13 @@ example long_lines_break_at_their_widest_brackets
     "}"
   ])
 
+def formatted(src: String) -> String = fmt(parse(lex("module m\n" ++ src ++ "\n").unwrap()).unwrap())
+
+example formatting_meets_its_boundaries
+  check formatted("const k: Int = f(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, b) + g(c, dddddddddddddddddddddddddddddddddddddddd)") == "module m\n\nconst k: Int = f(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, b) + g(c, dddddddddddddddddddddddddddddddddddddddd)\n"
+  check formatted("const kk: Int = f(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, b) + g(c, dddddddddddddddddddddddddddddddddddddddd)") == "module m\n\nconst kk: Int = f(\n  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  b\n) + g(c, dddddddddddddddddddddddddddddddddddddddd)\n"
+  check formatted("def t() -> Int = xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx") == "module m\n\ndef t() -> Int = xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx + xxxxxxxx\n"
+
 example parse_inverts_emit_on_every_form
   let ts = lex(every_form_src).unwrap()
   check emit(parse(ts).unwrap()) == kinds(ts)
