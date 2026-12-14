@@ -32,7 +32,8 @@ conformance: build
 	$(PYTHON) scripts/conformance.py $(JU0) tests/conformance
 
 CASES ?= 300
-SEED ?= 0
+# in hex; the default is the key, so the same spec always gets the same verdict
+SEED ?= $(KEY)
 
 differential: build
 	$(PYTHON) scripts/differential.py $(JU0) $(CASES) $(SEED)

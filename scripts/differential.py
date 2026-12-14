@@ -6,7 +6,7 @@ output: for each case, one session line such as `check_sources(...) == CliOutput
 evaluated in spec/ju0/cli.ju. The two agree only if both the entry and its run of the spec are
 right, or both wrong in the same way.
 
-Usage: differential.py <ju0> <cases> [seed]
+Usage: differential.py <ju0> <cases> [seed in hex]
 """
 
 import pathlib
@@ -67,7 +67,7 @@ def run(cmd, cwd, stdin=""):
 
 def main():
     ju0, count = pathlib.Path(sys.argv[1]).resolve(), int(sys.argv[2])
-    rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 0)
+    rng = random.Random(int(sys.argv[3], 16) if len(sys.argv) > 3 else 0)
     texts = [p.read_text() for p in CORPUS]
     cases = []
     with tempfile.TemporaryDirectory() as tmp:

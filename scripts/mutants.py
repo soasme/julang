@@ -5,7 +5,7 @@ and runs the checks that come from the spec: the conformance cases, the spec's o
 differential test. A mutant that passes them all survived, and points at behaviour the spec's
 checks leave open. A mutant that does not build is not counted.
 
-Usage: mutants.py <entry> <count> [seed]
+Usage: mutants.py <entry> <count> [seed in hex]
 """
 
 import pathlib
@@ -51,7 +51,7 @@ def gate(ju0, tmp):
 
 def main():
     entry, count = pathlib.Path(sys.argv[1]).resolve(), int(sys.argv[2])
-    rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 0)
+    rng = random.Random(int(sys.argv[3], 16) if len(sys.argv) > 3 else 0)
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp, "ju0")
         shutil.copytree(entry, work, ignore=shutil.ignore_patterns(".git"))
