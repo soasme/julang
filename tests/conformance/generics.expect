@@ -1,0 +1,7 @@
+$ ju0 check generics.ju
+exit 1
+--- stdout
+ok   boxes_hold_anything
+FAIL applied_types_check_fields: error[E410] value -1 is not a Nat
+FAIL applied_types_check_payloads: error[E410] value -2 is not a Nat
+examples: 3, failed: 2

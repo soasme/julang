@@ -341,6 +341,40 @@ example typos_are_found_before_running
 example patterns_name_known_constructors
   check check_sources(one("m.ju", "module m\nenum Color { Red, Green }\ndef warm(c: Color) -> Bool = match c { Rd => true, _ => false }\n")).stderr == "error[E315] m.ju: def warm uses unknown name Rd\n"
 
+const generic_src: String = lines([
+  "module g",
+  "",
+  "record Box[T]",
+  "  item: T",
+  "",
+  "enum Tree[T] { Leaf, Node(T) }",
+  "",
+  "def unbox[T](b: Box[T]) -> T = b.item",
+  "",
+  "def count(b: Box[Nat]) -> Nat = b.item",
+  "",
+  "def size(t: Tree[Nat]) -> Nat = match t { Leaf => 0, Node(_) => 1 }",
+  "",
+  "example boxes_hold_anything",
+  "  check unbox(Box { item: \"a\" }) == \"a\" && unbox(Box { item: [1] }) == [1]",
+  "",
+  "example applied_types_check_fields",
+  "  check count(Box { item: -1 }) == 0",
+  "",
+  "example applied_types_check_payloads",
+  "  check size(Node(2)) == 1 && size(Node(-2)) == 1"
+])
+
+example generics_check_at_boundaries
+  check check_sources(one("g.ju", generic_src)) == CliOutput {
+    exit_code: 1,
+    stdout: "ok   boxes_hold_anything\nFAIL applied_types_check_fields: error[E410] value -1 is not a Nat\nFAIL applied_types_check_payloads: error[E410] value -2 is not a Nat\nexamples: 3, failed: 2\n",
+    stderr: ""
+  }
+
+example generic_types_need_their_arguments
+  check check_sources(one("m.ju", "module m\nrecord Box[T]\n  item: T\ndef f(b: Box) -> Nat = 0\n")).stderr == "error[E303] m.ju: wrong number of type arguments for Box\n"
+
 example locals_shadow_state
   check check_sources(one("m.ju", "module m\nstate volatile\n  n: Nat = 0\ndef twice(n: Nat) -> Nat = [1].map(n => n + 1)[0] + n\n")).exit_code == 0
 

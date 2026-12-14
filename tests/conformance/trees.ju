@@ -1,0 +1,16 @@
+module g
+
+record Box[T]
+  item: T
+
+enum Tree[T] { Leaf, Node(T, Box[T]) }
+
+state volatile
+  seen: Nat = 0
+
+action look(b: Box[Int], t: Tree[Nat]) -> Nat
+  otherwise =>
+    seen' = seen + (match t { Leaf => 0, Node(n, _) => n })
+    seen'
+
+invariant small: seen < 150

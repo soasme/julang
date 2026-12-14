@@ -18,6 +18,7 @@ The spec of ju0 is in [`spec/ju0/`](../spec/ju0). It is written in JuLang, and i
 The input language, called the ju0 subset here:
 - a `module` header with optional `owners`, `edition` and `verify` lines;
 - `type` aliases with `where` refinements, `record` with fields and invariants, `enum` with payloads, `const`;
+- type parameters on records, enums and defs: `record Box[T]`, `enum Tree[T] { Leaf, Node(T) }`, `def unbox[T](b: Box[T]) -> T`;
 - `def` with an inline expression or an indented block of `let`s ending in an expression;
 - `state volatile` and `state durable` (the same in ju0, since ju0 has no crashes);
 - `action` and `query` with `let`s and `when … =>` arms, and primed assignments in arm blocks;
@@ -42,7 +43,7 @@ ju0 also reads the parts of the precision layer it can't run, so a spec that use
 - `forall` and `exists` parse anywhere a lambda can stand, and evaluating one is error E420;
 - a `theorem` needs a prover, so `ju0 check` lists it as `skip <name>`, and `ju0 explore` tests it on drawn values.
 
-Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces, budgets, holes and generics. When a spec loads, ju0 checks its names, effects, type names and assignments. It checks the types of values only at boundaries (parameters, results, fields, state and constants), not statically.
+Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces, budgets and holes. When a spec loads, ju0 checks its names, effects, type names and assignments. It checks the types of values only at boundaries (parameters, results, fields, state and constants), not statically.
 
 `ju0 check`, `ju0 run` and `ju0 explore` take one or more files. The first file's examples run, its actions serve the session, or its theorems, actions and queries are explored. The other files are modules it may use, found by the name in their `module` line, not by their path. An error names the file it is in.
 
@@ -136,5 +137,6 @@ These are deliberate choices. They're listed here because the spec can't carry p
 - **Surfaces call `def`s directly.** ju0 is stateless, so its CLI surface maps commands to pure definitions.
 - **Modules are found by name, not by path.** `use geo.shapes.x` needs some given file to start with `module geo.shapes`. Where that file lives is the caller's business, so a spec reads the same wherever it is checked out.
 - **Use doesn't re-export, and only pure things cross modules.** A module can use the types, consts and defs another module defines, not ones it uses itself, and not state or actions. A module's state belongs to the module that runs.
+- **Type parameters accept anything until a boundary names them.** Inside `record Box[T]`, a literal `Box { item: x }` takes any `x`, and so does `unbox[T](b: Box[T])`. Where a parameter, result, field or state has an applied type like `Box[Nat]`, each field of the record, or each payload of the variant, must have its type with `T` replaced by `Nat`. That is one level deep, as a plain record is checked only by its name. Wrong arity, as in `Box` or `Box[Int, Int]`, is error E303 when the spec loads.
 - **A single used name is never braced.** `use a.b.x`, not `use a.b.{x}`: each tree has one written form, so `parse` stays the inverse of `emit`.
 - **Recursion is bounded, so everything finishes.** In ju0 only calls to defs and queries can recur, and at most 10000 may be in progress at once. One more is error E421. So every example, session line and explored call ends, even on drawn values like `-1` that a recursion never counts down from. A step budget, for time rather than depth, is ju1 work.

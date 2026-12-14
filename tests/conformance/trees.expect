@@ -1,0 +1,8 @@
+$ ju0 explore trees.ju
+exit 1
+--- stdout
+FAIL error[E412] invariant small violated
+  look(b: Box { item: 2 }, t: Node(100, Box { item: 2 }))
+  look(b: Box { item: -2 }, t: Node(100, Box { item: 100 }))
+theorems: 0, failed: 0
+traces: 3, failed: 1

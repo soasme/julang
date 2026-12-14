@@ -1,0 +1,21 @@
+module g
+
+record Box[T]
+  item: T
+
+enum Tree[T] { Leaf, Node(T) }
+
+def unbox[T](b: Box[T]) -> T = b.item
+
+def count(b: Box[Nat]) -> Nat = b.item
+
+def size(t: Tree[Nat]) -> Nat = match t { Leaf => 0, Node(_) => 1 }
+
+example boxes_hold_anything
+  check unbox(Box { item: "a" }) == "a" && unbox(Box { item: [1] }) == [1]
+
+example applied_types_check_fields
+  check count(Box { item: -1 }) == 0
+
+example applied_types_check_payloads
+  check size(Node(2)) == 1 && size(Node(-2)) == 1

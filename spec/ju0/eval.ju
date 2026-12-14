@@ -47,7 +47,7 @@ enum StaticError {
   EffectBreach(String, String, String), UnknownName(String, String)
 }
 
-enum TypeInfo { AliasType(TypeRef, Option[Expr]), RecordType(Seq[FieldDecl], Seq[NamedExpr]), EnumType(Seq[Variant]) }
+enum TypeInfo { AliasType(TypeRef, Option[Expr]), RecordType(Seq[String], Seq[FieldDecl], Seq[NamedExpr]), EnumType(Seq[String], Seq[Variant]) }
 
 record CtorInfo
   owner: String
@@ -233,17 +233,17 @@ def first_some(xs: Seq[Option[StaticError]]) -> Option[StaticError] =
   else first_some(xs.slice(1, xs.len)))
 
 def type_names(i: Item) -> Seq[String] =
-  match i { ITypeAlias(n, _, _) => [n], IRecord(n, _, _) => [n], IEnum(n, _) => [n], _ => [] }
+  match i { ITypeAlias(n, _, _) => [n], IRecord(n, _, _, _) => [n], IEnum(n, _, _) => [n], _ => [] }
 
-def ctor_names(i: Item) -> Seq[String] = match i { IEnum(_, vs) => vs.map(v => v.name), _ => [] }
+def ctor_names(i: Item) -> Seq[String] = match i { IEnum(_, _, vs) => vs.map(v => v.name), _ => [] }
 
 def value_names(i: Item) -> Seq[String] =
   match i {
     IConst(n, _, _) => [n],
-    IDef(n, _, _, _) => [n],
+    IDef(n, _, _, _, _) => [n],
     IOp(_, n, _, _, _, _) => [n],
     IState(_, vs) => vs.map(v => v.name),
-    IDeclared(n, _, _, _) => [n],
+    IDeclared(n, _, _, _, _) => [n],
     _ => []
   }
 
@@ -253,27 +253,35 @@ def check_names(i: Item) -> Seq[String] = match i { IExample(n, _) => [n], ITheo
 
 def state_names(m: Module) -> Seq[String] = flat(m.items.map(i => match i { IState(_, vs) => vs.map(v => v.name), _ => [] }))
 
-def type_arity(n: String) -> Nat =
-  match n { "Seq" => 1, "Set" => 1, "Option" => 1, "Map" => 2, "Result" => 2, _ => 0 }
+const builtin_arities: Map[String, Nat] = {}.put("Seq", 1).put("Set", 1).put("Option", 1).put("Map", 2).put("Result", 2)
 
-def check_type(types: Seq[String], t: TypeRef) -> Option[StaticError] =
+def arities(items: Seq[Item], i: Nat, acc: Map[String, Nat]) -> Map[String, Nat] =
+  (if i >= items.len then acc
+  else arities(items, i + 1, match items[i] { IRecord(n, tps, _, _) => acc.put(n, tps.len), IEnum(n, tps, _) => acc.put(n, tps.len), _ => acc }))
+
+def check_type(types: Seq[String], ar: Map[String, Nat], t: TypeRef) -> Option[StaticError] =
   (if !types.contains(t.name) then Some(UnknownType(t.name))
-  else if type_arity(t.name) != t.args.len then Some(TypeArity(t.name))
-  else first_some(t.args.map(a => check_type(types, a))))
+  else if ar.get_or(t.name, 0) != t.args.len then Some(TypeArity(t.name))
+  else first_some(t.args.map(a => check_type(types, ar, a))))
+
+def check_types(types: Seq[String], ar: Map[String, Nat], ts: Seq[TypeRef]) -> Option[StaticError] = first_some(ts.map(t => check_type(types, ar, t)))
 
 def dup_error(owner: String, xs: Seq[String]) -> Option[StaticError] =
   first_duplicate(xs).map(x => DuplicateName(owner ++ "." ++ x))
 
-def item_shape_error(types: Seq[String], i: Item) -> Option[StaticError] =
+def signature_error(types: Seq[String], ar: Map[String, Nat], n: String, tps: Seq[String], ps: Seq[Param], t: TypeRef) -> Option[StaticError] =
+  first_some([dup_error(n, tps), dup_error(n, ps.map(q => q.name)), check_types(types ++ tps, ar, [t] ++ ps.map(q => q.ty))])
+
+def item_shape_error(types: Seq[String], ar: Map[String, Nat], i: Item) -> Option[StaticError] =
   match i {
-    ITypeAlias(_, t, _) => check_type(types, t),
-    IRecord(n, fs, invs) => first_some([dup_error(n, fs.map(f => f.name) ++ invs.map(v => v.name))] ++ fs.map(f => check_type(types, f.ty))),
-    IEnum(_, vs) => first_some(vs.map(v => first_some(v.payload.map(t => check_type(types, t))))),
-    IConst(_, t, _) => check_type(types, t),
-    IDef(n, ps, t, _) => first_some([dup_error(n, ps.map(q => q.name)), check_type(types, t)] ++ ps.map(q => check_type(types, q.ty))),
-    IState(_, vs) => first_some(vs.map(v => check_type(types, v.ty))),
-    IOp(_, n, ps, t, _, _) => first_some([dup_error(n, ps.map(q => q.name)), check_type(types, t)] ++ ps.map(q => check_type(types, q.ty))),
-    IDeclared(n, ps, t, _) => first_some([dup_error(n, ps.map(q => q.name)), check_type(types, t)] ++ ps.map(q => check_type(types, q.ty))),
+    ITypeAlias(_, t, _) => check_type(types, ar, t),
+    IRecord(n, tps, fs, invs) => first_some([dup_error(n, tps), dup_error(n, fs.map(f => f.name) ++ invs.map(v => v.name)), check_types(types ++ tps, ar, fs.map(f => f.ty))]),
+    IEnum(n, tps, vs) => first_some([dup_error(n, tps)] ++ vs.map(v => check_types(types ++ tps, ar, v.payload))),
+    IConst(_, t, _) => check_type(types, ar, t),
+    IDef(n, tps, ps, t, _) => signature_error(types, ar, n, tps, ps, t),
+    IState(_, vs) => check_types(types, ar, vs.map(v => v.ty)),
+    IOp(_, n, ps, t, _, _) => signature_error(types, ar, n, [], ps, t),
+    IDeclared(n, tps, ps, t, _) => signature_error(types, ar, n, tps, ps, t),
     _ => None
   }
 
@@ -346,13 +354,13 @@ record Uses
 def item_uses(i: Item) -> Seq[Uses] =
   match i {
     ITypeAlias(n, _, r) => [Uses { what: "type " ++ n, names: maybe_names(r, ["self"]), pure: true }],
-    IRecord(n, fs, invs) => invs.map(v => Uses { what: "record " ++ n, names: free_names(v.expr, fs.map(f => f.name)), pure: true }),
+    IRecord(n, _, fs, invs) => invs.map(v => Uses { what: "record " ++ n, names: free_names(v.expr, fs.map(f => f.name)), pure: true }),
     IConst(n, _, e) => [Uses { what: "const " ++ n, names: free_names(e, []), pure: true }],
-    IDef(n, ps, _, b) => [Uses { what: "def " ++ n, names: body_names(b, ps.map(q => q.name)), pure: true }],
+    IDef(n, _, ps, _, b) => [Uses { what: "def " ++ n, names: body_names(b, ps.map(q => q.name)), pure: true }],
     IState(_, vs) => vs.map(v => Uses { what: "state " ++ v.name, names: free_names(v.init, []), pure: true }),
     IOp(k, n, ps, _, lets, arms) => [Uses { what: (if k == QueryOp then "query " else "action ") ++ n, names: op_names(lets, arms, ps.map(q => q.name)), pure: false }],
     IInvariant(v) => [Uses { what: "invariant " ++ v.name, names: free_names(v.expr, []), pure: false }],
-    IDeclared(n, ps, _, e) => [Uses { what: "def " ++ n, names: free_names(e, ps.map(q => q.name) ++ ["result"]), pure: true }],
+    IDeclared(n, _, ps, _, e) => [Uses { what: "def " ++ n, names: free_names(e, ps.map(q => q.name) ++ ["result"]), pure: true }],
     ITheorem(n, e) => [Uses { what: "theorem " ++ n, names: free_names(e, []), pure: true }],
     _ => []
   }
@@ -381,7 +389,7 @@ def static_error(m: Module, im: Imported) -> Option[StaticError] =
     first_duplicate(values).map(n => DuplicateName(n)),
     first_duplicate(flat(m.items.map(i => invariant_names(i)))).map(n => DuplicateName(n)),
     first_duplicate(flat(m.items.map(i => check_names(i)))).map(n => DuplicateName(n)),
-    first_some(m.items.map(i => item_shape_error(types, i))),
+    first_some(m.items.map(i => item_shape_error(types, arities(m.items, 0, im.arities), i))),
     first_some(m.items.map(i => item_assign_error(state_names(m), i))),
     first_some(uses.map(u => name_error(ctors ++ values, u))),
     first_some(uses.map(u => effect_error(m, u)))
@@ -390,23 +398,23 @@ def static_error(m: Module, im: Imported) -> Option[StaticError] =
 def flat_uses(xss: Seq[Seq[Uses]]) -> Seq[Uses] =
   if xss.len == 0 then [] else xss[0] ++ flat_uses(xss.slice(1, xss.len))
 
-def add_ctors(cs: Map[String, CtorInfo], owner: String, vs: Seq[Variant], i: Nat) -> Map[String, CtorInfo] =
+def add_ctors(cs: Map[String, CtorInfo], owner: String, tps: Seq[String], vs: Seq[Variant], i: Nat) -> Map[String, CtorInfo] =
   (if i >= vs.len then cs
-  else add_ctors(cs.put(vs[i].name, CtorInfo { owner, index: i, payload: vs[i].payload }), owner, vs, i + 1))
+  else add_ctors(cs.put(vs[i].name, CtorInfo { owner, index: i, payload: vs[i].payload.map(t => erase(tps, t)) }), owner, tps, vs, i + 1))
 
 def add_item(p: Program, it: Item) -> Program =
   match it {
     ITypeAlias(n, t, r) => Program { ..p, types: p.types.put(n, AliasType(t, r)) },
-    IRecord(n, fs, invs) => Program { ..p, types: p.types.put(n, RecordType(fs, invs)) },
-    IEnum(n, vs) => Program { ..p, types: p.types.put(n, EnumType(vs)), ctors: add_ctors(p.ctors, n, vs, 0) },
+    IRecord(n, tps, fs, invs) => Program { ..p, types: p.types.put(n, RecordType(tps, fs, invs)) },
+    IEnum(n, tps, vs) => Program { ..p, types: p.types.put(n, EnumType(tps, vs)), ctors: add_ctors(p.ctors, n, tps, vs, 0) },
     IConst(_, _, _) => p,
-    IDef(n, ps, t, b) => Program { ..p, defs: p.defs.put(n, DefInfo { params: ps, ret: t, body: b }) },
+    IDef(n, tps, ps, t, b) => Program { ..p, defs: p.defs.put(n, DefInfo { params: ps.map(q => Param { name: q.name, ty: erase(tps, q.ty) }), ret: erase(tps, t), body: b }) },
     IState(_, vs) => Program { ..p, vars: p.vars ++ vs },
     IOp(k, n, ps, t, lets, arms) => Program { ..p, ops: p.ops.put(n, OpInfo { kind: k, params: ps, ret: t, lets, arms }) },
     IInvariant(v) => Program { ..p, invariants: p.invariants ++ [v] },
     IExample(n, ss) => Program { ..p, checks: p.checks ++ [CExample(n, ss)] },
     IUse(_, _) => p,
-    IDeclared(n, _, _, _) => Program { ..p, decls: p.decls.add(n) },
+    IDeclared(n, _, _, _, _) => Program { ..p, decls: p.decls.add(n) },
     ITheorem(n, x) => Program { ..p, checks: p.checks ++ [CTheorem(n, x)] }
   }
 
@@ -422,6 +430,7 @@ record ImportName
 
 record Imported
   types: Seq[String]
+  arities: Map[String, Nat]
   ctors: Seq[String]
   values: Seq[String]
   links: Map[String, String]
@@ -450,11 +459,17 @@ def link_map(xs: Seq[ImportName], i: Nat, acc: Map[String, String]) -> Map[Strin
 def import_error(m: Module, done: Map[String, Program]) -> Option[StaticError] =
   import_names(m).filter(x => !importable(done.get(x.home).unwrap(), x.name)).get(0).map(x => NotImportable(x.home, x.name))
 
+def info_arity(t: TypeInfo) -> Nat = match t { RecordType(tps, _, _) => tps.len, EnumType(tps, _) => tps.len, AliasType(_, _) => 0 }
+
+def type_arities(xs: Seq[ImportName], done: Map[String, Program], i: Nat, acc: Map[String, Nat]) -> Map[String, Nat] =
+  if i >= xs.len then acc else type_arities(xs, done, i + 1, acc.put(xs[i].name, info_arity(done.get(xs[i].home).unwrap().types.get(xs[i].name).unwrap())))
+
 def imported(m: Module, done: Map[String, Program]) -> Imported =
   let ns = import_names(m)
   let ctors = flat_imports(ns.map(x => enum_ctors(done.get(x.home).unwrap(), x.name).map(c => ImportName { name: c, home: x.home })))
   Imported {
     types: ns.filter(x => x.name in done.get(x.home).unwrap().types).map(x => x.name),
+    arities: type_arities(ns.filter(x => x.name in done.get(x.home).unwrap().types), done, 0, builtin_arities),
     ctors: ctors.map(x => x.name),
     values: ns.filter(x => !(x.name in done.get(x.home).unwrap().types)).map(x => x.name),
     links: link_map(ns ++ ctors, 0, {})
@@ -600,6 +615,13 @@ def coerce_ctor(p: Program, t: TypeRef, v: Value, owner: String, payloads: Seq[S
     _ => mismatch(t, v)
   }
 
+def subst(tps: Seq[String], args: Seq[TypeRef], t: TypeRef) -> TypeRef =
+  if tps.contains(t.name) then args[tps.index_of(t.name).unwrap()] else TypeRef { name: t.name, args: t.args.map(a => subst(tps, args, a)) }
+
+def erase(tps: Seq[String], t: TypeRef) -> TypeRef = subst(tps, tps.map(x => any_type), t)
+
+def fitting(r: Result[Seq[Value], EvalError], v: Value) -> Result[Value, EvalError] = match r { Ok(_) => Ok(v), Err(x) => Err(x) }
+
 def coerce_user(p: Program, t: TypeRef, v: Value) -> Result[Value, EvalError] =
   (if !(t.name in p.types) && t.name in p.imports then coerce_user(dep_for(p, t.name), t, v)
   else match p.types.get(t.name) {
@@ -607,8 +629,14 @@ def coerce_user(p: Program, t: TypeRef, v: Value) -> Result[Value, EvalError] =
       Ok(b) => refine_check(p, t.name, refine, b),
       Err(x) => Err(x)
     }),
-    Some(RecordType(_, _)) => (match v { VRecord(n, _) => (if n == t.name then Ok(v) else mismatch(t, v)), _ => mismatch(t, v) }),
-    Some(EnumType(_)) => (match v { VCtor(o, _, _, _) => (if o == t.name then Ok(v) else mismatch(t, v)), _ => mismatch(t, v) }),
+    Some(RecordType(tps, fs, _)) => (match v {
+      VRecord(n, vals) => (if n != t.name then mismatch(t, v) else if tps.len == 0 then Ok(v) else fitting(coerce_all(p, fs.map(f => subst(tps, t.args, f.ty)), vals.map(x => x.value), 0, []), v)),
+      _ => mismatch(t, v)
+    }),
+    Some(EnumType(tps, vs)) => (match v {
+      VCtor(o, i, _, xs) => (if o != t.name then mismatch(t, v) else if tps.len == 0 then Ok(v) else fitting(coerce_all(p, vs[i].payload.map(x => subst(tps, t.args, x)), xs, 0, []), v)),
+      _ => mismatch(t, v)
+    }),
     None => mismatch(t, v)
   })
 
@@ -1005,9 +1033,9 @@ def type_home(p: Program, n: String) -> Program = if !(n in p.types) && n in p.i
 
 def eval_record(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], n: String, base: Option[Expr], fs: Seq[FieldInit]) -> Result[Out, EvalError] =
   match type_home(p, n).types.get(n) {
-    Some(RecordType(decls, invs)) => (match eval_base(p, cx, env, st, n, base) {
+    Some(RecordType(tps, decls, invs)) => (match eval_base(p, cx, env, st, n, base) {
       Ok(b) => (match eval_inits(p, cx, env, b.st, fs, 0, []) {
-        Ok(g) => with_state(build_record(type_home(p, n), n, decls, invs, b.fields, g.fields), g.st),
+        Ok(g) => with_state(build_record(type_home(p, n), n, decls.map(f => FieldDecl { name: f.name, ty: erase(tps, f.ty) }), invs, b.fields, g.fields), g.st),
         Err(err) => Err(err)
       }),
       Err(err) => Err(err)

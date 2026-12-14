@@ -5,7 +5,7 @@ module ju0.explore
 
 use ju0.lexer.{join_sep, lex}
 use ju0.syntax.{TypeRef, Variant, FieldDecl, NamedExpr, Param, Expr, parse}
-use ju0.eval.{Program, Value, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all}
+use ju0.eval.{Program, Value, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all, subst}
 
 const traces: Nat = 100
 
@@ -81,10 +81,15 @@ def wrap(owner: String, i: Nat, n: String, x: Draw) -> Draw = Draw { value: VCto
 def gen_user(p: Program, t: TypeRef, d: Nat, s: Nat) -> Draw =
   match p.types.get(t.name) {
     Some(AliasType(base, _)) => checked(p, t, gen(p, base, d, s)),
-    Some(RecordType(decls, invs)) => record_of(p, t.name, decls, invs, gen_all(p, decls.map(f => f.ty), below(d), s, [])),
-    Some(EnumType(vs)) => variant_of(p, t.name, vs, pickable(vs, d), d, s),
+    Some(RecordType(tps, decls, invs)) => gen_record(p, t.name, decls.map(f => FieldDecl { name: f.name, ty: subst(tps, t.args, f.ty) }), invs, d, s),
+    Some(EnumType(tps, vs)) => gen_variant(p, t.name, vs.map(v => Variant { name: v.name, payload: v.payload.map(x => subst(tps, t.args, x)) }), d, s),
     None => rejected(s)
   }
+
+def gen_record(p: Program, n: String, decls: Seq[FieldDecl], invs: Seq[NamedExpr], d: Nat, s: Nat) -> Draw =
+  record_of(p, n, decls, invs, gen_all(p, decls.map(f => f.ty), below(d), s, []))
+
+def gen_variant(p: Program, n: String, vs: Seq[Variant], d: Nat, s: Nat) -> Draw = variant_of(p, n, vs, pickable(vs, d), d, s)
 
 def checked(p: Program, t: TypeRef, x: Draw) -> Draw =
   Draw { value: x.value, ok: x.ok && coerce(p, t, x.value).is_ok, seed: x.seed }

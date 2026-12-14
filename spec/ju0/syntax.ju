@@ -68,16 +68,16 @@ enum OpKind { ActionOp, QueryOp }
 
 enum Item {
   ITypeAlias(String, TypeRef, Option[Expr]),
-  IRecord(String, Seq[FieldDecl], Seq[NamedExpr]),
-  IEnum(String, Seq[Variant]),
+  IRecord(String, Seq[String], Seq[FieldDecl], Seq[NamedExpr]),
+  IEnum(String, Seq[String], Seq[Variant]),
   IConst(String, TypeRef, Expr),
-  IDef(String, Seq[Param], TypeRef, Body),
+  IDef(String, Seq[String], Seq[Param], TypeRef, Body),
   IState(Durability, Seq[StateVar]),
   IOp(OpKind, String, Seq[Param], TypeRef, Seq[Stmt], Seq[Arm]),
   IInvariant(NamedExpr),
   IExample(String, Seq[Stmt]),
   IUse(Seq[String], Seq[String]),
-  IDeclared(String, Seq[Param], TypeRef, Expr),
+  IDeclared(String, Seq[String], Seq[Param], TypeRef, Expr),
   ITheorem(String, Expr)
 }
 
@@ -183,22 +183,25 @@ def emit_arm(a: Arm) -> Seq[TokenKind] =
 def emit_params(ps: Seq[Param]) -> Seq[TokenKind] =
   parens(sep(ps.map(q => [TIdent(q.name), sym(":")] ++ emit_type(q.ty)), ","))
 
+def emit_type_params(ns: Seq[String]) -> Seq[TokenKind] =
+  if ns.len == 0 then [] else [sym("[")] ++ sep(ns.map(n => [TIdent(n)]), ",") ++ [sym("]")]
+
 def emit_named(word: String, v: NamedExpr) -> Seq[TokenKind] =
   line([kw(word), TIdent(v.name), sym(":")] ++ emit_expr(v.expr))
 
 def emit_item(i: Item) -> Seq[TokenKind] =
   match i {
     ITypeAlias(n, t, r) => line([kw("type"), TIdent(n), sym("=")] ++ emit_type(t) ++ (match r { Some(x) => [kw("where")] ++ emit_expr(x), None => [] })),
-    IRecord(n, fs, invs) => [kw("record"), TIdent(n)] ++ block(fs.map(f => line([TIdent(f.name), sym(":")] ++ emit_type(f.ty))) ++ invs.map(v => emit_named("invariant", v))),
-    IEnum(n, vs) => line([kw("enum"), TIdent(n)] ++ braces(sep(vs.map(v => [TIdent(v.name)] ++ (if v.payload.len == 0 then [] else parens(sep(v.payload.map(t => emit_type(t)), ",")))), ","))),
+    IRecord(n, tps, fs, invs) => [kw("record"), TIdent(n)] ++ emit_type_params(tps) ++ block(fs.map(f => line([TIdent(f.name), sym(":")] ++ emit_type(f.ty))) ++ invs.map(v => emit_named("invariant", v))),
+    IEnum(n, tps, vs) => line([kw("enum"), TIdent(n)] ++ emit_type_params(tps) ++ braces(sep(vs.map(v => [TIdent(v.name)] ++ (if v.payload.len == 0 then [] else parens(sep(v.payload.map(t => emit_type(t)), ",")))), ","))),
     IConst(n, t, e) => line([kw("const"), TIdent(n), sym(":")] ++ emit_type(t) ++ [sym("=")] ++ emit_expr(e)),
-    IDef(n, ps, t, b) => [kw("def"), TIdent(n)] ++ emit_params(ps) ++ [sym("->")] ++ emit_type(t) ++ [sym("=")] ++ emit_body(b),
+    IDef(n, tps, ps, t, b) => [kw("def"), TIdent(n)] ++ emit_type_params(tps) ++ emit_params(ps) ++ [sym("->")] ++ emit_type(t) ++ [sym("=")] ++ emit_body(b),
     IState(d, vs) => [kw("state"), kw(if d == Volatile then "volatile" else "durable")] ++ block(vs.map(v => line([TIdent(v.name), sym(":")] ++ emit_type(v.ty) ++ [sym("=")] ++ emit_expr(v.init)))),
     IOp(k, n, ps, t, lets, arms) => [kw(if k == ActionOp then "action" else "query"), TIdent(n)] ++ emit_params(ps) ++ [sym("->")] ++ emit_type(t) ++ block(lets.map(s => emit_stmt(s)) ++ arms.map(a => emit_arm(a))),
     IInvariant(v) => emit_named("invariant", v),
     IExample(n, ss) => [kw("example"), TIdent(n)] ++ block(ss.map(s => emit_stmt(s))),
     IUse(path, names) => line([kw("use")] ++ sep(path.map(x => [TIdent(x)]), ".") ++ [sym(".")] ++ (if names.len == 1 then [TIdent(names[0])] else braces(sep(names.map(n => [TIdent(n)]), ",")))),
-    IDeclared(n, ps, t, e) => [kw("def"), TIdent(n)] ++ emit_params(ps) ++ [sym("->")] ++ emit_type(t) ++ block([line([kw("ensures")] ++ emit_expr(e))]),
+    IDeclared(n, tps, ps, t, e) => [kw("def"), TIdent(n)] ++ emit_type_params(tps) ++ emit_params(ps) ++ [sym("->")] ++ emit_type(t) ++ block([line([kw("ensures")] ++ emit_expr(e))]),
     ITheorem(n, e) => [kw("theorem"), TIdent(n), sym(":")] ++ block([line(emit_expr(e))])
   }
 
@@ -320,16 +323,16 @@ def wf_arms(arms: Seq[Arm]) -> Bool =
 def wf_item(i: Item) -> Bool =
   match i {
     ITypeAlias(n, t, r) => upper(n) && wf_type(t) && r.all(x => wf_expr(x)),
-    IRecord(n, fs, invs) => upper(n) && fs.len >= 1 && fs.all(f => lower(f.name) && wf_type(f.ty)) && invs.all(v => lower(v.name) && wf_expr(v.expr)),
-    IEnum(n, vs) => upper(n) && vs.len >= 1 && vs.all(v => upper(v.name) && v.payload.all(t => wf_type(t))),
+    IRecord(n, tps, fs, invs) => upper(n) && tps.all(x => upper(x)) && fs.len >= 1 && fs.all(f => lower(f.name) && wf_type(f.ty)) && invs.all(v => lower(v.name) && wf_expr(v.expr)),
+    IEnum(n, tps, vs) => upper(n) && tps.all(x => upper(x)) && vs.len >= 1 && vs.all(v => upper(v.name) && v.payload.all(t => wf_type(t))),
     IConst(n, t, e) => lower(n) && wf_type(t) && wf_expr(e),
-    IDef(n, ps, t, b) => lower(n) && wf_params(ps) && wf_type(t) && wf_body(b, false),
+    IDef(n, tps, ps, t, b) => lower(n) && tps.all(x => upper(x)) && wf_params(ps) && wf_type(t) && wf_body(b, false),
     IState(_, vs) => vs.len >= 1 && vs.all(v => lower(v.name) && wf_type(v.ty) && wf_expr(v.init)),
     IOp(_, n, ps, t, lets, arms) => lower(n) && wf_params(ps) && wf_type(t) && lets.all(s => is_let(s) && wf_stmt(s)) && wf_arms(arms),
     IInvariant(v) => lower(v.name) && wf_expr(v.expr),
     IExample(n, ss) => lower(n) && ss.len >= 1 && ss.all(s => wf_example_stmt(s)),
     IUse(path, names) => path.len >= 1 && path.all(x => lower(x)) && names.len >= 1 && names.all(n => lower(n) || upper(n)),
-    IDeclared(n, ps, t, e) => lower(n) && wf_params(ps) && wf_type(t) && wf_expr(e),
+    IDeclared(n, tps, ps, t, e) => lower(n) && tps.all(x => upper(x)) && wf_params(ps) && wf_type(t) && wf_expr(e),
     ITheorem(n, e) => lower(n) && wf_expr(e)
   }
 
@@ -574,11 +577,20 @@ def p_type_alias(ts: Seq[Token], c: Cursor) -> ParsedItem =
   let r = (if refined then p_expr(ts, advance(t.next, 1), true) else ParsedExpr { value: EEmpty, next: t.next })
   ParsedItem { value: ITypeAlias(n.value, t.value, if refined then Some(r.value) else None), next: expect(ts, r.next, TNewline) }
 
+def p_type_params(ts: Seq[Token], c: Cursor) -> ParsedNames =
+  if peek(ts, c) == sym("[") then p_upper_names(ts, advance(c, 1), []) else ParsedNames { value: [], next: c }
+
+def p_upper_names(ts: Seq[Token], c: Cursor, acc: Seq[String]) -> ParsedNames =
+  let n = p_upper(ts, c)
+  let all = acc ++ [n.value]
+  (if peek(ts, n.next) == sym(",") then p_upper_names(ts, advance(n.next, 1), all) else ParsedNames { value: all, next: expect(ts, n.next, sym("]")) })
+
 def p_record_decl(ts: Seq[Token], c: Cursor) -> ParsedItem =
   let n = p_upper(ts, c)
-  let fs = p_field_decls(ts, block_start(ts, n.next), [])
+  let tps = p_type_params(ts, n.next)
+  let fs = p_field_decls(ts, block_start(ts, tps.next), [])
   let invs = p_invariants(ts, fs.next, [])
-  ParsedItem { value: IRecord(n.value, fs.value, invs.value), next: expect(ts, invs.next, TDedent) }
+  ParsedItem { value: IRecord(n.value, tps.value, fs.value, invs.value), next: expect(ts, invs.next, TDedent) }
 
 def p_field_decls(ts: Seq[Token], c: Cursor, acc: Seq[FieldDecl]) -> ParsedFieldDecls =
   let n = p_lower(ts, c)
@@ -602,8 +614,9 @@ def p_invariant(ts: Seq[Token], c: Cursor) -> ParsedItem =
 
 def p_enum(ts: Seq[Token], c: Cursor) -> ParsedItem =
   let n = p_upper(ts, c)
-  let vs = p_variants(ts, expect(ts, n.next, sym("{")), [])
-  ParsedItem { value: IEnum(n.value, vs.value), next: expect(ts, vs.next, TNewline) }
+  let tps = p_type_params(ts, n.next)
+  let vs = p_variants(ts, expect(ts, tps.next, sym("{")), [])
+  ParsedItem { value: IEnum(n.value, tps.value, vs.value), next: expect(ts, vs.next, TNewline) }
 
 def p_variants(ts: Seq[Token], c: Cursor, acc: Seq[Variant]) -> ParsedVariants =
   let n = p_upper(ts, c)
@@ -620,12 +633,13 @@ def p_const(ts: Seq[Token], c: Cursor) -> ParsedItem =
 
 def p_def(ts: Seq[Token], c: Cursor) -> ParsedItem =
   let n = p_lower(ts, c)
-  let ps = p_params(ts, expect(ts, n.next, sym("(")))
+  let tps = p_type_params(ts, n.next)
+  let ps = p_params(ts, expect(ts, tps.next, sym("(")))
   let t = p_type(ts, expect(ts, ps.next, sym("->")))
   let b = p_body(ts, expect(ts, t.next, sym("=")), false)
   let e = p_expr(ts, expect(ts, block_start(ts, t.next), kw("ensures")), true)
-  (if peek(ts, t.next) == sym("=") then ParsedItem { value: IDef(n.value, ps.value, t.value, b.value), next: b.next }
-  else ParsedItem { value: IDeclared(n.value, ps.value, t.value, e.value), next: expect(ts, expect(ts, e.next, TNewline), TDedent) })
+  (if peek(ts, t.next) == sym("=") then ParsedItem { value: IDef(n.value, tps.value, ps.value, t.value, b.value), next: b.next }
+  else ParsedItem { value: IDeclared(n.value, tps.value, ps.value, t.value, e.value), next: expect(ts, expect(ts, e.next, TNewline), TDedent) })
 
 def p_state(ts: Seq[Token], c: Cursor) -> ParsedItem =
   let d = peek(ts, c)
@@ -969,7 +983,7 @@ const int_type: TypeRef = TypeRef { name: "Int", args: [] }
 
 const bool_type: TypeRef = TypeRef { name: "Bool", args: [] }
 
-const every_form_src: String = "module m\n  owners ju_core\n  edition 2027\n  verify standard\ntype Small = Int where self < 10\nrecord R\n  a: Int\n  invariant pos: a > 0\nenum E { A, B(Int, Seq[Int]) }\nconst k: Bool = [1].all(x => x > 0) && {}.all((a, b) => a == b)\ndef f(r: R) -> Int =\n  let y = r.a\n  match B(y, [y]) { A => 0, B(z, _) => (if z > 0 then z else -z) }\nstate volatile\n  n: Nat = 0\naction inc(by: Nat) -> Nat\n  let m = n + by\n  when m < 10 =>\n    n' = m\n    m\n  otherwise => n\nquery get() -> Nat\n  otherwise => n\ninvariant small: n < 10\nexample e\n  check f(R { a: 1 }) == 1 && !(1 !in {1, 2}) ==> {}.len == 0\n  repeat 2\n    let s = R { ..R { a: 1 }, a: 2 }\nuse a.b.{x, Y}\nuse a.c\ndef g(x: Int) -> Int\n  ensures exists y: Int: y > x\ntheorem t:\n  forall z: Seq[Int], n: Nat: z.len >= 0\n"
+const every_form_src: String = "module m\n  owners ju_core\n  edition 2027\n  verify standard\ntype Small = Int where self < 10\nrecord R\n  a: Int\n  invariant pos: a > 0\nenum E { A, B(Int, Seq[Int]) }\nconst k: Bool = [1].all(x => x > 0) && {}.all((a, b) => a == b)\ndef f(r: R) -> Int =\n  let y = r.a\n  match B(y, [y]) { A => 0, B(z, _) => (if z > 0 then z else -z) }\nstate volatile\n  n: Nat = 0\naction inc(by: Nat) -> Nat\n  let m = n + by\n  when m < 10 =>\n    n' = m\n    m\n  otherwise => n\nquery get() -> Nat\n  otherwise => n\ninvariant small: n < 10\nexample e\n  check f(R { a: 1 }) == 1 && !(1 !in {1, 2}) ==> {}.len == 0\n  repeat 2\n    let s = R { ..R { a: 1 }, a: 2 }\nuse a.b.{x, Y}\nuse a.c\ndef g(x: Int) -> Int\n  ensures exists y: Int: y > x\nrecord Pair[T, U]\n  a: T\n  b: U\nenum Tree[T] { Leaf, Node(T, Seq[Tree[T]]) }\ndef swap[T, U](p: Pair[T, U]) -> Pair[U, T] = Pair { a: p.b, b: p.a }\ndef same[T](x: T) -> T\n  ensures result == x\ntheorem t:\n  forall z: Seq[Int], n: Nat: z.len >= 0\n"
 
 example parse_inverts_emit_on_every_form
   let ts = lex(every_form_src).unwrap()
@@ -1030,4 +1044,7 @@ example uses_name_modules
   check items_of("module m\nuse a.b.{x, Y}\nuse a.c\n") == [IUse(["a", "b"], ["x", "Y"]), IUse(["a"], ["c"])]
 
 example declarations_and_theorems
-  check items_of("module m\ndef f(x: Int) -> Int\n  ensures result > x\ntheorem t:\n  f(1) > 1\n") == [IDeclared("f", [Param { name: "x", ty: int_type }], int_type, EBinary(">", EVar("result"), EVar("x"))), ITheorem("t", EBinary(">", ECall(EVar("f"), [Arg { name: None, value: EInt(1) }]), EInt(1)))]
+  check items_of("module m\ndef f(x: Int) -> Int\n  ensures result > x\ntheorem t:\n  f(1) > 1\n") == [IDeclared("f", [], [Param { name: "x", ty: int_type }], int_type, EBinary(">", EVar("result"), EVar("x"))), ITheorem("t", EBinary(">", ECall(EVar("f"), [Arg { name: None, value: EInt(1) }]), EInt(1)))]
+
+example generics_take_type_parameters
+  check items_of("module m\ndef id[T](x: T) -> T = x\n") == [IDef("id", ["T"], [Param { name: "x", ty: TypeRef { name: "T", args: [] } }], TypeRef { name: "T", args: [] }, Inline(EVar("x")))]
