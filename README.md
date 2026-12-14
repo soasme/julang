@@ -52,7 +52,7 @@ unpinned in invariant small: n <= 10
 boundaries: 3, unpinned: 2
 ```
 
-`check` runs the examples, `explore` searches random traces for a broken invariant, `boundaries` lists the comparisons and guards no example decides, `pin` writes examples that decide them as the spec does now, and `diff` shows how a change to a spec changes what it does.
+`check` runs the examples, `explore` searches random traces for a broken invariant, `boundaries` lists the comparisons and guards no example decides, `pin` writes examples that decide them as the spec does now, `diff` shows how a change to a spec changes what it does, and `fmt` prints a spec in its canonical layout.
 
 [Writing a spec](docs/tutorial.md) walks through a small spec, from data to finding a bug no example covers.
 

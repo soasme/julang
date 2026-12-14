@@ -4,7 +4,7 @@ module ju0.cli
   verify standard
 
 use ju0.lexer.{Pos, LexError, LexErrorKind, lex, join, join_sep, nat_text}
-use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text}
+use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text, fmt}
 use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, load, eval, advanced, run_check, show, error_message, error_text, distinct, flat}
 use ju0.explore.{Traced, Tried, Boundary, Told, explore, tried, told, call_text, boundaries}
 
@@ -196,6 +196,12 @@ def pin_sources(ss: Seq[Source]) -> CliOutput =
   match load_sources(ss) {
     Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
     Ok(_) => CliOutput { exit_code: 0, stdout: pin_lines(pin_bodies(boundaries(parse_sources(ss, 0, []).unwrap())), 0), stderr: "" }
+  }
+
+def fmt_sources(ss: Seq[Source]) -> CliOutput =
+  match parse_sources(ss.slice(0, 1), 0, []) {
+    Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
+    Ok(ms) => CliOutput { exit_code: 0, stdout: fmt(ms[0]), stderr: "" }
   }
 
 def boundaries_sources(ss: Seq[Source]) -> CliOutput =
@@ -404,6 +410,14 @@ example pin_writes_the_examples_that_pin_boundaries
     "  check inc() == 2"
   ])
   check pin_sources(one("m.ju", "module m\nstate volatile\n  n: Nat = 0\naction inc() -> Nat\n  otherwise =>\n    n' = n + 1\n    n'\ninvariant small: n < 1\n")).stdout == ""
+
+example fmt_prints_the_canonical_layout
+  check fmt_sources(one("m.ju", "module m\nconst a: Int=1\nconst b: Int = {1,2}.len\nstate volatile\n  n: Nat = 0\n")) == CliOutput {
+    exit_code: 0,
+    stdout: "module m\n\nconst a: Int = 1\nconst b: Int = {1, 2}.len\n\nstate volatile\n  n: Nat = 0\n",
+    stderr: ""
+  }
+  check fmt_sources(one("m.ju", "module m\nconst a: Int =\n")).exit_code == 2
 
 example exploring_names_what_never_ran
   check explore_sources(one("m.ju", "module m\ntype Code = String where self.len == 7\nstate volatile\n  n: Nat = 0\naction put(c: Code) -> Nat\n  otherwise =>\n    n' = n + 1\n    n'\nquery get() -> Nat\n  otherwise => n\n")).stdout == "never called: put\ntheorems: 0, failed: 0\ntraces: 100, failed: 0\n"

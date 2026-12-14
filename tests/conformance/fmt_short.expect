@@ -1,0 +1,7 @@
+$ ju0 fmt short.ju
+exit 0
+--- stdout
+module m
+
+theorem short:
+  forall xs: Seq[Nat], s: String: xs.len < 2 || s == ""

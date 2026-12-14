@@ -1,0 +1,89 @@
+$ ju0 fmt shortlink.ju
+exit 0
+--- stdout
+module shortlink
+
+type Code = String where 6 <= self.len && self.len <= 8
+type Instant = Nat
+type ClientId = String
+
+record Link
+  code: Code
+  target: String
+  created: Instant
+  expires: Option[Instant]
+  invariant expires_after_created: expires.all(e => e > created)
+
+enum ShortenError { RateLimited, Blocked, BadTtl, Taken }
+enum Resolution { Redirect(String), NotFound, Gone }
+
+const rate_limit: Nat = 3
+const rate_window: Nat = 60
+const max_ttl: Nat = 1000
+const blocklist: Set[String] = {"evil.example"}
+
+uses clock: Clock
+
+state durable
+  links: Map[Code, Link] = {}
+
+state volatile
+  accepted: Map[ClientId, Seq[Instant]] = {}
+
+def recent(ts: Seq[Instant], now: Instant) -> Seq[Instant] =
+  ts.filter(t => now - t < rate_window)
+
+def live(l: Link, now: Instant) -> Bool =
+  l.expires.all(e => now < e)
+
+action shorten(
+  client: ClientId,
+  code: Code,
+  url: String,
+  ttl: Option[Nat]
+) -> Result[Link, ShortenError]
+  let now = clock.now()
+  let window = recent(accepted.get_or(client, []), now)
+  when window.len >= rate_limit => Err(RateLimited)
+  when url in blocklist => Err(Blocked)
+  when ttl.any(d => d == 0 || d > max_ttl) => Err(BadTtl)
+  when code in links => Err(Taken)
+  otherwise =>
+    let link = Link { code, target: url, created: now, expires: ttl.map(d => now + d) }
+    links' = links.put(code, link)
+    accepted' = accepted.put(client, window ++ [now])
+    Ok(link)
+
+query resolve(code: String) -> Resolution
+  let now = clock.now()
+  when code !in links => NotFound
+  when !live(links[code], now) => Gone
+  otherwise => Redirect(links[code].target)
+
+invariant codes_are_keys: links.all((c, l) => l.code == c)
+
+step property targets_never_change:
+  links.keys.all(c => c in links' ==> links'[c] == links[c])
+
+step property links_are_kept:
+  links.keys.all(c => c in links')
+
+theorem live_without_expiry:
+  forall l: Link, now: Nat: l.expires.is_none() ==> live(l, now)
+
+example expired_link_is_gone
+  let l = shorten(client: "a", code: "abcdefg", url: "https://example.com/a", ttl: Some(1)).unwrap()
+  check resolve(code: l.code) == Redirect("https://example.com/a")
+  advance 2
+  check resolve(code: l.code) == Gone
+
+example fourth_call_is_limited
+  check shorten(client: "a", code: "aaaaaa1", url: "u", ttl: None).is_ok()
+  advance 1
+  check shorten(client: "a", code: "aaaaaa2", url: "u", ttl: None).is_ok()
+  advance 1
+  check shorten(client: "a", code: "aaaaaa3", url: "u", ttl: None).is_ok()
+  advance 1
+  check shorten(client: "a", code: "aaaaaa4", url: "u", ttl: None) == Err(RateLimited)
+  advance 67
+  check shorten(client: "a", code: "aaaaaa4", url: "u", ttl: None).is_ok()

@@ -1,0 +1,4 @@
+$ ju0 fmt match_if.ju
+exit 2
+--- stderr
+error[E200] match_if.ju:3:15 unexpected if
