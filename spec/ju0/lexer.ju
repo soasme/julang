@@ -231,6 +231,14 @@ def close_bracket(s: Lx, c: String) -> Result[LexStep, LexError] =
   (if s.brackets.len == 0 || matching(top_bracket(s.brackets)) != c then fail(UnbalancedClose, here(s))
   else Ok(More(Lx { ..emit_tok(s, TSym(c), 1), brackets: s.brackets.slice(0, s.brackets.len - 1) })))
 
+example edges_of_the_input
+  check kinds(lex("9 z A Z").unwrap()) == [TInt(9), TIdent("z"), TIdent("A"), TIdent("Z"), TNewline, TEnd]
+  check kinds(lex("1_").unwrap()) == [TInt(1), TIdent("_"), TNewline, TEnd]
+  check lex("a\n  ") == Ok([Token { kind: TIdent("a"), pos: Pos { line: 1, column: 1 } }, Token { kind: TNewline, pos: Pos { line: 1, column: 2 } }, Token { kind: TEnd, pos: Pos { line: 2, column: 3 } }])
+  check lex("?") == Err(LexError { kind: BadCharacter, pos: Pos { line: 1, column: 1 } })
+  check lex("\"\\") == Err(LexError { kind: UnterminatedString, pos: Pos { line: 1, column: 1 } })
+  check [int_text(0), int_text(-5)] == ["0", "-5"]
+
 example holes_are_named
   check kinds(lex("?a + ?b1").unwrap()) == [THole("a"), TSym("+"), THole("b1"), TNewline, TEnd]
   check lex("? a") == Err(LexError { kind: BadCharacter, pos: Pos { line: 1, column: 1 } })
