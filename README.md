@@ -70,8 +70,8 @@ Download ju0 for your platform from the [latest release](https://github.com/soas
 For example, on Linux:
 
 ```
-curl -sSfLO https://github.com/soasme/julang/releases/download/v0.4.0/ju0-0.4.0-x86_64-unknown-linux-gnu.tar.gz
-tar -xzf ju0-0.4.0-x86_64-unknown-linux-gnu.tar.gz
+curl -sSfLO https://github.com/soasme/julang/releases/download/v0.5.0/ju0-0.5.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf ju0-0.5.0-x86_64-unknown-linux-gnu.tar.gz
 ./ju0 check counter.ju
 ```
 

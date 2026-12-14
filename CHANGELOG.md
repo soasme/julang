@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+* Specs can leave holes, such as `when ?full => n`: `ju0 check` lists them, reaching one is error E423 with the values in scope, and `ju0 explore` shrinks a trace to the shortest way to reach it
+* `ju0 boundaries` flips each `<`, `<=`, `>` and `>=` between strict and not, and lists the comparisons no example or sampled theorem notices, as questions for the author to pin with an example
+* The ju0 spec's own examples pin its boundaries: new examples in the lexer, syntax, evaluator and explore specs fail on a flip of any comparison in them, except a few flips that change nothing
+* The tutorial shows a hole, and asks which boundaries the cart's examples decide
+* New conformance cases, found by `make mutants`, pin an `if` inside an index, and which bound a failing slice reports
+
 ## 0.4.0
 
 * Specs can state step properties, such as `n' >= n`, which ju0 checks after every action step and `ju0 explore` searches for, as error E422
