@@ -2,7 +2,10 @@
 compiled for the target, print and exit exactly as the case says. A spec that doesn't load must
 fail to build with the same error. A case ju can't compile yet is counted, not failed.
 
-    python3 scripts/ju_conformance.py <ju0> <dir> <target>
+    python3 scripts/ju_conformance.py <ju0> <dir> <target> [runner...]
+
+A runner, such as `docker run --rm --platform linux/amd64 -v /var/folders:/var/folders alpine`,
+runs each program, for a target the host can't run itself.
 """
 
 import subprocess
@@ -15,7 +18,7 @@ from conformance import parse  # noqa: E402
 from ju import compiled, write  # noqa: E402
 
 
-def main(ju0, cases, target):
+def main(ju0, cases, target, runner):
     passed, failed, later = 0, [], []
     with tempfile.TemporaryDirectory() as tmp:
         for case in sorted(Path(cases).glob("*.expect")):
@@ -29,7 +32,7 @@ def main(ju0, cases, target):
             if made is None:
                 got = {"exit": 2, "stdout": "", "stderr": error}
             else:
-                p = subprocess.run(write(made, str(Path(tmp) / case.stem), target), cwd=case.parent, capture_output=True, timeout=60)
+                p = subprocess.run(runner + write(made, str(Path(tmp) / case.stem), target), cwd=case.parent, capture_output=True, timeout=60)
                 got = {"exit": p.returncode, "stdout": p.stdout.decode(), "stderr": p.stderr.decode()}
             diffs = [f"  {k}: want {want[k]!r}\n  {k}: got  {got[k]!r}" for k in want if want[k] != got[k]]
             if diffs:
@@ -42,4 +45,4 @@ def main(ju0, cases, target):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], sys.argv[3])
+    main(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:])

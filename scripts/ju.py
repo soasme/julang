@@ -18,10 +18,10 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SPECS = ([ROOT / f"spec/ju/{n}.ju" for n in ["build", "wasm", "ir", "compile"]]
+SPECS = ([ROOT / f"spec/ju/{n}.ju" for n in ["build", "elf", "x86", "wasm", "ir", "compile"]]
          + [ROOT / f"spec/ju0/{n}.ju" for n in ["lexer", "syntax", "eval", "explore", "cli"]]
          + [ROOT / f"std/{n}.ju" for n in ["text", "seq"]])
-TARGETS = ["aarch64-apple-darwin", "wasm32-wasi"]
+TARGETS = ["aarch64-apple-darwin", "wasm32-wasi", "x86_64-unknown-linux-gnu"]
 WASI = ["node", "--no-warnings", "--stack-size=7000", str(ROOT / "scripts/wasi.mjs")]
 
 
@@ -45,6 +45,10 @@ def write(made, out, target):
     if target == "wasm32-wasi":
         pathlib.Path(out).write_bytes(bytes.fromhex(made))
         return [*WASI, out]
+    if target != "aarch64-apple-darwin":
+        pathlib.Path(out).write_bytes(bytes.fromhex(made))
+        pathlib.Path(out).chmod(0o755)
+        return [out]
     pathlib.Path(out + ".s").write_text(made)
     subprocess.run(["cc", out + ".s", "-o", out], check=True)
     return [out]

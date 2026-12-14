@@ -1,0 +1,121 @@
+module ju.x86
+  owners ju_core
+  edition 2027
+  verify standard
+
+use std.seq.{flat, distinct, upto}
+use ju.ir.{Op, Fn, Unit, globals, buffers, buffer_size}
+use ju.wasm.{bytes_of, texts_in, placed, ends, boxed}
+
+record Places
+  fns: Map[String, Nat]
+  arity: Map[String, Nat]
+  texts: Map[String, Nat]
+  globals: Map[String, Nat]
+  buffers: Map[String, Nat]
+
+record Image
+  code: Seq[Nat]
+  data: Seq[Nat]
+  memory: Nat
+
+const base: Nat = 4194304
+
+const page: Nat = 4096
+
+def power2(k: Nat) -> Int = if k == 0 then 1 else 2 * power2(k - 1)
+
+def le(n: Int, k: Nat) -> Seq[Nat] =
+  let u = n % power2(8 * k)
+  upto(0, k).map(i => (u / power2(8 * i)) % 256)
+
+def rel(target: Nat, after: Nat) -> Seq[Nat] = le(target - after, 4)
+
+def frame(i: Nat) -> Seq[Nat] = le(0 - 8 * (i + 1), 4)
+
+def small(n: Int) -> Bool = n >= 0 - 2147483648 && n < 2147483648
+
+def binop(code: Seq[Nat]) -> Seq[Nat] = [89, 88] ++ code ++ [80]
+
+def compare(cc: Nat) -> Seq[Nat] = binop([72, 57, 200, 15, cc, 192, 15, 182, 192])
+
+def prim(p: String) -> Seq[Nat] =
+  match p {
+    "add" => binop([72, 1, 200]), "sub" => binop([72, 41, 200]), "mul" => binop([72, 15, 175, 193]),
+    "and" => binop([72, 33, 200]), "or" => binop([72, 9, 200]), "xor" => binop([72, 49, 200]),
+    "shl" => binop([72, 211, 224]), "shr_s" => binop([72, 211, 248]),
+    "div_s" => binop([72, 153, 72, 247, 249]), "rem_s" => binop([72, 153, 72, 247, 249, 72, 137, 208]),
+    "eq" => compare(148), "ne" => compare(149), "lt_s" => compare(156), "le_s" => compare(158), "gt_s" => compare(159), "ge_s" => compare(157),
+    "eqz" => [88, 72, 133, 192, 15, 148, 192, 15, 182, 192, 80],
+    "drop" => [88],
+    "load8" => [88, 15, 182, 0, 80],
+    "store8" => [89, 88, 136, 8],
+    "write" => [90, 94, 191, 1, 0, 0, 0, 184, 1, 0, 0, 0, 15, 5],
+    "add_ovf" => binop([72, 1, 200, 15, 144, 192, 15, 182, 192]),
+    "sub_ovf" => binop([72, 41, 200, 15, 144, 192, 15, 182, 192]),
+    _ => binop([72, 15, 175, 193, 15, 144, 192, 15, 182, 192])
+  }
+
+def op_bytes(x: Places, at: Nat, o: Op) -> Seq[Nat] =
+  match o {
+    Push(n) => (if small(n) then [104] ++ le(n, 4) else [72, 184] ++ le(n, 8) ++ [80]),
+    Get(i) => [255, 181] ++ frame(i),
+    Set(i) => [143, 133] ++ frame(i),
+    Load(g) => [255, 53] ++ rel(x.globals.get(g).unwrap(), at + 6),
+    Store(g) => [143, 5] ++ rel(x.globals.get(g).unwrap(), at + 6),
+    Bytes(t) => [72, 141, 5] ++ rel(x.texts.get(t).unwrap(), at + 7) ++ [80],
+    Buffer(b) => [72, 141, 5] ++ rel(x.buffers.get(b).unwrap(), at + 7) ++ [80],
+    Prim(p) => prim(p),
+    Call(f) => [232] ++ rel(x.fns.get(f).unwrap(), at + 5) ++ [72, 129, 196] ++ le(8 * x.arity.get(f).unwrap(), 4) ++ [80],
+    Return => [88, 201, 195],
+    If(_, a, b) => branch(x, at, a, b)
+  }
+
+def branch(x: Places, at: Nat, a: Seq[Op], b: Seq[Op]) -> Seq[Nat] =
+  let yes = ops_bytes(x, at + 10, a, 0, [])
+  let no = ops_bytes(x, at + 15 + yes.len, b, 0, [])
+  [88, 72, 133, 192, 15, 132] ++ le(yes.len + 5, 4) ++ yes ++ [233] ++ le(no.len, 4) ++ no
+
+def ops_bytes(x: Places, at: Nat, ops: Seq[Op], i: Nat, acc: Seq[Nat]) -> Seq[Nat] =
+  if i >= ops.len then acc else ops_bytes(x, at, ops, i + 1, acc ++ op_bytes(x, at + acc.len, ops[i]))
+
+def fn_bytes(x: Places, f: Fn) -> Seq[Nat] =
+  let at = x.fns.get(f.name).unwrap()
+  let entry = ([85, 72, 137, 229, 72, 129, 236] ++ le(8 * f.locals, 4) ++
+    flat(upto(0, f.params).map(i => [255, 181] ++ le(16 + 8 * (f.params - 1 - i), 4) ++ [143, 133] ++ frame(i))))
+  entry ++ ops_bytes(x, at + entry.len, f.body, 0, []) ++ [88, 201, 195]
+
+def start_bytes(x: Places, entry: String) -> Seq[Nat] =
+  [232] ++ rel(x.fns.get(entry).unwrap(), base + page + 5) ++ [72, 137, 199, 184, 60, 0, 0, 0, 15, 5]
+
+def offsets(sizes: Seq[Nat], names: Seq[String], i: Nat, at: Nat, m: Map[String, Nat]) -> Map[String, Nat] =
+  if i >= names.len then m else offsets(sizes, names, i + 1, at + sizes[i], m.put(names[i], at))
+
+def code_of(x: Places, u: Unit) -> Seq[Nat] = start_bytes(x, u.entry) ++ flat(u.fns.map(f => fn_bytes(x, f)))
+
+def image(u: Unit) -> Image =
+  let names = u.fns.map(f => f.name)
+  let ts = distinct(flat(u.fns.map(f => texts_in(f.body))), 0, [])
+  let blank = Places { fns: offsets(names.map(n => 0), names, 0, 0, {}), arity: arities(u.fns, 0, {}), texts: {}, globals: {}, buffers: {} }
+  let rough = Places { ..blank, texts: placed(ts, 0, 0, {}), globals: slots(globals, 0, 0, {}), buffers: boxed(buffers, 0, 0, {}) }
+  let sizes = u.fns.map(f => fn_bytes(rough, f).len)
+  let fns = offsets(sizes, names, 0, base + page + 15, {})
+  let code_end = base + page + 15 + total(sizes, 0)
+  let data = (code_end + page - 1) / page * page
+  let text_end = ends(ts, 0, data)
+  let global_at = (text_end + 7) / 8 * 8
+  let x = Places { fns, arity: blank.arity, texts: placed(ts, 0, data, {}), globals: slots(globals, 0, global_at, {}), buffers: boxed(buffers, 0, global_at + 8 * globals.len, {}) }
+  Image { code: code_of(x, u), data: flat(ts.map(t => bytes_of(t))), memory: global_at + 8 * globals.len + 520 - data }
+
+def arities(fs: Seq[Fn], i: Nat, m: Map[String, Nat]) -> Map[String, Nat] =
+  if i >= fs.len then m else arities(fs, i + 1, m.put(fs[i].name, fs[i].params))
+
+def slots(names: Seq[String], i: Nat, at: Nat, m: Map[String, Nat]) -> Map[String, Nat] =
+  if i >= names.len then m else slots(names, i + 1, at + 8, m.put(names[i], at))
+
+def total(xs: Seq[Nat], i: Nat) -> Nat = if i >= xs.len then 0 else xs[i] + total(xs, i + 1)
+
+example numbers_encode_little_endian
+  check le(1, 4) == [1, 0, 0, 0] && le(-1, 2) == [255, 255] && le(258, 2) == [2, 1]
+  check rel(100, 105) == [251, 255, 255, 255]
+  check small(2147483647) && !small(2147483648) && small(-2147483648)

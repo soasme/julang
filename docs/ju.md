@@ -8,6 +8,8 @@ The spec of ju is in [`spec/ju/`](../spec/ju), and it is written in JuLang, usin
 | --- | --- |
 | `build.ju` | The targets, and the backend each one uses |
 | `ir.ju` | ju's intermediate form: a stack machine over 64-bit words, with structured `If`, calls and a few primitives. A module lowers to it, and ju's runtime (printing numbers, building error messages, failing an example) is written in it, so every target shares one runtime |
+| `elf.ju` | An ELF executable for Linux around a machine-code image: two segments, code and data, and no C library, loader or section table |
+| `x86.ju` | The IR as x86-64 machine code. Each IR value is a machine stack slot, so each op is a few fixed-size instructions; the program talks to Linux by system calls |
 | `wasm.ju` | The IR as a WebAssembly module, written byte by byte: no assembler, no linker, no C library. It imports WASI's `fd_write` and `proc_exit` |
 | `compile.ju` | What ju can compile so far, and the first backend: arm64 assembly for macOS, which the system `cc` assembles and links |
 
@@ -16,13 +18,14 @@ ju targets:
 | Target | Output | Runs on |
 | --- | --- | --- |
 | `wasm32-wasi` | a `.wasm` module ju writes itself | any WASI host; the gate uses Node |
+| `x86_64-unknown-linux-gnu` | an ELF executable ju writes itself | x86-64 Linux, with no libraries |
 | `aarch64-apple-darwin` | assembly, linked by `cc` | arm64 macOS |
 
-Writing every target's executable ju's own way, as the wasm backend does, is the plan: ELF with system calls for Linux, Mach-O with an ad-hoc code signature for macOS, and PE for Windows, on x86-64 and arm64. Then a target needs no assembler, linker or C library, and any target can be built on any machine.
+Writing every target's executable ju's own way, as the wasm and Linux backends do, is the plan: arm64 Linux next, then Mach-O with an ad-hoc code signature for macOS, and PE for Windows. Then a target needs no assembler, linker or C library, and any target can be built on any machine.
 
 ## The contract
 
-A compiled program must print and exit as `ju0 check` does on the same file, on every target. `make ju` holds ju to this. It runs the examples of each compiler module. Then, for each target the host can run, it compiles every single-file `ju0 check` conformance case, runs it and compares it with the case: arm64 natively on arm64 macOS, and wasm under Node on any host with Node. A case that uses something ju can't compile yet is counted, not failed.
+A compiled program must print and exit as `ju0 check` does on the same file, on every target. `make ju` holds ju to this. It runs the examples of each compiler module. Then, for each target the host can run, it compiles every single-file `ju0 check` conformance case, runs it and compares it with the case: natively on arm64 macOS and on x86-64 Linux, and wasm under Node on any host with Node. A runner lets a host run another target's programs: `python3 scripts/ju_conformance.py <ju0> tests/conformance x86_64-unknown-linux-gnu docker run --rm --platform linux/amd64 -v /var/folders:/var/folders alpine` runs the Linux gate on a Mac. A case that uses something ju can't compile yet is counted, not failed.
 
 ## Bootstrapping
 
@@ -35,7 +38,7 @@ ok   big
 examples: 1, failed: 0
 ```
 
-`scripts/ju.py` asks ju0 to evaluate `build(target, ...)` on the file. For `--target wasm32-wasi` it writes the module ju made, which runs with `node --stack-size=7000 scripts/wasi.mjs fib`; the larger stack is for ju0's 10000 nested calls. For arm64 macOS, the default, it writes the assembly to `fib.s`, then assembles and links it with the system `cc`. Once ju can compile its own spec, the output of stage 0 is the first native `ju`. The bootstrap is then checked by a fixpoint: that `ju` must compile its own spec to the same code.
+`scripts/ju.py` asks ju0 to evaluate `build(target, ...)` on the file. For `--target wasm32-wasi` it writes the module ju made, which runs with `node --stack-size=7000 scripts/wasi.mjs fib`; the larger stack is for ju0's 10000 nested calls. For `--target x86_64-unknown-linux-gnu` it writes the executable ju made. For arm64 macOS, the default, it writes the assembly to `fib.s`, then assembles and links it with the system `cc`. Once ju can compile its own spec, the output of stage 0 is the first native `ju`. The bootstrap is then checked by a fixpoint: that `ju` must compile its own spec to the same code.
 
 ## What ju compiles so far
 
@@ -58,4 +61,4 @@ A def is an arm64 function. Its arguments come in `x0` to `x7`. Its frame holds 
 
 - `Int` is unbounded in JuLang but 62 bits in ju so far. A result outside that range is error E900 where ju0 would go on. Compiling big integers is the next step.
 - Strings, collections, records, enums, `match`, lambdas, methods, state and actions don't compile yet, and neither do modules that `use` others.
-- Two targets so far. The arm64 one needs the system assembler and linker; the wasm one needs nothing.
+- Three targets so far. The arm64 macOS one needs the system assembler and linker; the others need nothing.

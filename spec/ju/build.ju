@@ -4,14 +4,22 @@ module ju.build
   verify standard
 
 use ju.compile.compile
-use ju.wasm.compile_wasm
+use ju.wasm.{compile_wasm, hex}
+use ju.ir.lower
+use ju.x86.image
+use ju.elf.elf
+use ju.compile.loaded
 use ju0.cli.Source
 
-const targets: Seq[String] = ["aarch64-apple-darwin", "wasm32-wasi"]
+const targets: Seq[String] = ["aarch64-apple-darwin", "wasm32-wasi", "x86_64-unknown-linux-gnu"]
+
+def compile_linux_x86(src: Source) -> Result[String, String] =
+  match loaded(src) { Err(msg) => Err(msg), Ok(l) => Ok(hex(elf(62, image(lower(l.parsed, l.program))))) }
 
 def build(target: String, src: Source) -> Result[String, String] =
   (if target == "wasm32-wasi" then compile_wasm(src)
   else if target == "aarch64-apple-darwin" then compile(src)
+  else if target == "x86_64-unknown-linux-gnu" then compile_linux_x86(src)
   else Err("error[E901] ju has no target " ++ target ++ "\n"))
 
 example targets_are_named
