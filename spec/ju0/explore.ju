@@ -205,18 +205,52 @@ def sample(p: Program, n: String, ps: Seq[Param], b: Expr, k: Nat, s: Nat) -> Tr
 
 def sample_on(p: Program, n: String, ps: Seq[Param], b: Expr, k: Nat, xs: Draw[Seq[Value]]) -> Tried =
   let w = fields_of(ps.map(q => FieldDecl { name: q.name, ty: q.ty }), xs.value, 0, [])
-  if !xs.ok then sample(p, n, ps, b, k + 1, next_seed(xs.seed)) else judge(p, n, ps, b, k, xs.seed, w, eval(p, Pure, bind_all({}, w), {}, b))
+  if !xs.ok then sample(p, n, ps, b, k + 1, next_seed(xs.seed)) else judge(p, n, ps, b, k, xs.seed, verdict(p, n, b, w))
 
-def judge(p: Program, n: String, ps: Seq[Param], b: Expr, k: Nat, s: Nat, w: Seq[FieldValue], r: Result[Out, EvalError]) -> Tried =
-  match r {
+def judge(p: Program, n: String, ps: Seq[Param], b: Expr, k: Nat, s: Nat, t: Tried) -> Tried =
+  match t.outcome { Passed => sample(p, n, ps, b, k + 1, next_seed(s)), Failed(_) => minimize_at(p, n, ps, b, t, 0), Skipped => t }
+
+def verdict(p: Program, n: String, b: Expr, w: Seq[FieldValue]) -> Tried =
+  match eval(p, Pure, bind_all({}, w), {}, b) {
     Ok(o) => (match o.value {
-      VBool(true) => sample(p, n, ps, b, k + 1, next_seed(s)),
+      VBool(true) => Tried { name: n, outcome: Passed, witness: [] },
       VBool(false) => Tried { name: n, outcome: Failed("counterexample"), witness: w },
       _ => Tried { name: n, outcome: Failed(error_message(TypeMismatch("theorem"))), witness: w }
     }),
     Err(x) => (if error_code(x) == "E419" || error_code(x) == "E420" then Tried { name: n, outcome: Skipped, witness: [] }
       else Tried { name: n, outcome: Failed(error_message(x)), witness: w })
   }
+
+def magnitude(n: Int) -> Int = if n < 0 then -n else n
+
+def dropped[T](xs: Seq[T], i: Nat, acc: Seq[Seq[T]]) -> Seq[Seq[T]] =
+  if i >= xs.len then acc else dropped(xs, i + 1, acc ++ [xs.slice(0, i) ++ xs.slice(i + 1, xs.len)])
+
+def smaller(v: Value) -> Seq[Value] =
+  match v {
+    VInt(n) => ints.filter(m => magnitude(m) < magnitude(n)).map(m => VInt(m)),
+    VStr(s) => strings.slice(0, strings.index_of(s).get_or(0)).map(t => VStr(t)),
+    VBool(true) => [VBool(false)],
+    VSeq(xs) => (dropped(xs, 0, []) ++ replaced(xs, 0, [])).map(ys => VSeq(ys)),
+    VSet(xs) => (dropped(xs, 0, []) ++ replaced(xs, 0, [])).map(ys => VSet(set_from(ys))),
+    VMap(es) => dropped(es, 0, []).map(ys => VMap(ys)),
+    _ => []
+  }
+
+def replaced(xs: Seq[Value], i: Nat, acc: Seq[Seq[Value]]) -> Seq[Seq[Value]] =
+  if i >= xs.len then acc else replaced(xs, i + 1, acc ++ smaller(xs[i]).map(y => xs.slice(0, i) ++ [y] ++ xs.slice(i + 1, xs.len)))
+
+def with_value(w: Seq[FieldValue], i: Nat, v: Value) -> Seq[FieldValue] =
+  w.slice(0, i) ++ [FieldValue { name: w[i].name, value: v }] ++ w.slice(i + 1, w.len)
+
+def minimize_at(p: Program, n: String, ps: Seq[Param], b: Expr, t: Tried, i: Nat) -> Tried =
+  if i >= t.witness.len then t else minimize_to(p, n, ps, b, t, i, smaller(t.witness[i].value).filter(v => coerce(p, ps[i].ty, v).is_ok))
+
+def minimize_to(p: Program, n: String, ps: Seq[Param], b: Expr, t: Tried, i: Nat, vs: Seq[Value]) -> Tried =
+  if vs.len == 0 then minimize_at(p, n, ps, b, t, i + 1) else minimize_on(p, n, ps, b, t, i, vs, verdict(p, n, b, with_value(t.witness, i, vs[0])))
+
+def minimize_on(p: Program, n: String, ps: Seq[Param], b: Expr, t: Tried, i: Nat, vs: Seq[Value], u: Tried) -> Tried =
+  if u.outcome == t.outcome then minimize_at(p, n, ps, b, u, 0) else minimize_to(p, n, ps, b, t, i, vs.slice(1, vs.len))
 
 def try_check(p: Program, c: Check) -> Tried =
   match c { CTheorem(n, e) => sample(p, n, foralls(e), claim(e), 0, 1), CExample(n, _) => Tried { name: n, outcome: Skipped, witness: [] } }
@@ -254,9 +288,14 @@ const theorems_src: String = "module m\ndef twice(x: Nat) -> Nat = x + x\ndef so
 example theorems_are_sampled
   check tried(load([parse(lex(theorems_src).unwrap()).unwrap()]).unwrap()).map(t => t.outcome) == [Passed, Failed("counterexample"), Skipped, Failed("error[E403] division by zero")]
 
+example counterexamples_shrink
+  let p = load([parse(lex("module m\ntheorem short:\n  forall xs: Seq[Nat], s: String: xs.len < 2 || s == \"\"\n").unwrap()).unwrap()]).unwrap()
+  check tried(p)[0].witness == [FieldValue { name: "xs", value: VSeq([VInt(0), VInt(0)]) }, FieldValue { name: "s", value: VStr("a") }]
+
 example a_counterexample_names_its_values
   let t = tried(load([parse(lex(theorems_src).unwrap()).unwrap()]).unwrap())
-  check t[1].witness.len == 2 && t[1].witness[1].value != VInt(0) && t[3].witness == [FieldValue { name: "x", value: VInt(0) }]
+  check t[1].witness == [FieldValue { name: "x", value: VInt(0) }, FieldValue { name: "y", value: VInt(1) }]
+  check t[3].witness == [FieldValue { name: "x", value: VInt(0) }]
 
 example the_seed_steps_deterministically
   check next_seed(1) == 7806831264735756412 && roll(1, 7) == 2

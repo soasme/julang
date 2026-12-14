@@ -1,0 +1,7 @@
+$ ju0 explore short.ju
+exit 1
+--- stdout
+FAIL short: counterexample
+  xs: [0, 0], s: "a"
+theorems: 1, failed: 1
+traces: 0, failed: 0

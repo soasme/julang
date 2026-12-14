@@ -1,0 +1,3 @@
+module m
+theorem short:
+  forall xs: Seq[Nat], s: String: xs.len < 2 || s == ""
