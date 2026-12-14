@@ -1,0 +1,4 @@
+$ ju0 check eof_string.ju
+exit 2
+--- stderr
+error[E104] eof_string.ju:3:19 unterminated string

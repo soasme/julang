@@ -1,0 +1,39 @@
+module rules
+  owners ju_core
+
+record Point
+  x: Nat
+  y: Nat
+
+record Size
+  x: Nat
+  y: Nat
+
+const origin: Point = if true then Point { x: 0, y: 0 } else Point { x: 1, y: 1 }
+
+def width(s: Size) -> Nat = s.x
+
+example subtraction_is_left_associative
+  check 10 - 2 - 3 == 5
+
+example implication_is_right_associative
+  check false ==> true ==> false
+  check !(true ==> false)
+
+example integer_patterns_match
+  check (match 2 { 1 => "a", 2 => "b", _ => "c" }) == "b"
+
+example arm_bodies_take_if
+  check (match true { true => if false then 1 else 2, _ => 3 }) == 2
+
+example updates_take_if
+  check Point { ..if true then origin else origin, x: 2 } == Point { x: 2, y: 0 }
+
+example slicing_past_a_start_names_the_end
+  check [1, 2].slice(2, 1) == []
+
+example maps_hold_no_functions
+  check {}.put(1, x => x).len == 1
+
+example records_keep_their_names
+  check width(s: origin) == 0

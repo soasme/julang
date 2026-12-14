@@ -1,0 +1,12 @@
+$ ju0 check rules.ju
+exit 1
+--- stdout
+ok   subtraction_is_left_associative
+ok   implication_is_right_associative
+ok   integer_patterns_match
+ok   arm_bodies_take_if
+ok   updates_take_if
+FAIL slicing_past_a_start_names_the_end: error[E405] index out of range: 1
+FAIL maps_hold_no_functions: error[E417] functions cannot be stored or compared
+FAIL records_keep_their_names: error[E410] value Point { x: 0, y: 0 } is not a Size
+examples: 8, failed: 3
