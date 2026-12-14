@@ -1,0 +1,8 @@
+$ ju0 check slices.ju
+exit 1
+--- stdout
+ok   index_takes_an_if
+FAIL slice_from_before_the_start: error[E405] index out of range: -1
+FAIL slice_from_past_the_end: error[E405] index out of range: 3
+FAIL slice_to_past_the_end: error[E405] index out of range: 5
+examples: 4, failed: 3

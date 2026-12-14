@@ -1,0 +1,13 @@
+module m
+
+example index_takes_an_if
+  check [10, 20][if true then 1 else 0] == 20
+
+example slice_from_before_the_start
+  check [1, 2].slice(-1, 1) == [1]
+
+example slice_from_past_the_end
+  check [1, 2].slice(3, 5) == []
+
+example slice_to_past_the_end
+  check [1, 2].slice(0, 5) == [1, 2]
