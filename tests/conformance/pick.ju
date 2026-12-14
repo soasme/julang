@@ -1,0 +1,5 @@
+module pick
+
+query pick(b: Bool, n: Nat, m: Nat) -> Nat
+  when b && n == 100 && m == 100 => 1 / 0
+  otherwise => 0

@@ -1,0 +1,7 @@
+$ ju0 explore pick.ju
+exit 1
+--- stdout
+FAIL error[E403] division by zero
+  pick(b: true, n: 100, m: 100)
+theorems: 0, failed: 0
+traces: 5, failed: 1

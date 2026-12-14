@@ -15,6 +15,13 @@ action bump() -> Nat
 
 def small(x: Small) -> Small = x
 
+action pick(flag: Bool) -> Nat
+  otherwise =>
+    n' = if flag then n + 2 else n
+    n'
+
+invariant capped: if ready then n < 1000 else true
+
 record Point
   x: Nat
   y: Nat
@@ -64,3 +71,21 @@ example failed_checks_render_literals
 
 example numbers_group_digits
   check 1_000 + 1_0 == 1010
+
+example defs_are_not_values
+  check width == 0
+
+example ops_are_not_values
+  check bump == 0
+
+example maps_drop_keys
+  check {}.put(1, 2).put(3, 4).remove(1) == {}.put(3, 4)
+
+example lambdas_never_step
+  check [1].map(x => bump()) == [1]
+
+example lambdas_take_if
+  check [1, -1].map(x => if x > 0 then x else 0) == [1, 0]
+
+example assignments_take_if
+  check pick(flag: true) == 2

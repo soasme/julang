@@ -13,4 +13,10 @@ ok   bare_names_guard
 FAIL refinements_take_if: error[E411] value 12 violates the refinement of Small
 FAIL failed_checks_render_literals: check failed: [1].map(x => x + 1) == [true]
 ok   numbers_group_digits
-examples: 12, failed: 5
+FAIL defs_are_not_values: error[E414] wrong arguments for width
+FAIL ops_are_not_values: error[E414] wrong arguments for bump
+ok   maps_drop_keys
+FAIL lambdas_never_step: error[E415] bump cannot be used here
+ok   lambdas_take_if
+ok   assignments_take_if
+examples: 18, failed: 8

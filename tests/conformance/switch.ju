@@ -1,0 +1,13 @@
+module switch
+
+state volatile
+  on: Bool = false
+  flips: Nat = 0
+
+action set(to: Bool) -> Nat
+  otherwise =>
+    on' = to
+    flips' = if to == on then flips else flips + 1
+    flips'
+
+invariant few: flips < 3

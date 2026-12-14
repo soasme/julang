@@ -1,0 +1,4 @@
+$ ju0 check primed_upper.ju
+exit 2
+--- stderr
+error[E200] primed_upper.ju:3:16 unexpected Foo'

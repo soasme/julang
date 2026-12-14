@@ -1,0 +1,4 @@
+$ ju0 check slash_comment.ju
+exit 2
+--- stderr
+error[E101] slash_comment.ju:3:18 comments are not allowed

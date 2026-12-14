@@ -1,0 +1,3 @@
+module m
+
+const x: Int = Foo'

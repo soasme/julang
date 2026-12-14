@@ -1,0 +1,9 @@
+$ ju0 explore switch.ju
+exit 1
+--- stdout
+FAIL error[E412] invariant few violated
+  set(to: true)
+  set(to: false)
+  set(to: true)
+theorems: 0, failed: 0
+traces: 1, failed: 1
