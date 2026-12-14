@@ -336,15 +336,35 @@ def flip(k: TokenKind) -> Option[TokenKind] =
 def upto(n: Nat, acc: Seq[Nat]) -> Seq[Nat] = if acc.len >= n then acc else upto(n, acc ++ [acc.len])
 
 def outcomes(ms: Seq[Module]) -> Option[Seq[Outcome]] =
-  match load(ms) { Ok(p) => Some(p.checks.map(c => run_check(p, c).outcome)), Err(_) => None }
+  match load(ms) { Ok(p) => Some(p.checks.map(c => run_check(p, c).outcome) ++ tried(p).map(t => t.outcome)), Err(_) => None }
 
 def tested(i: Item) -> Bool = match i { IExample(_, _) => true, ITheorem(_, _) => true, _ => false }
 
-def line_start(ks: Seq[TokenKind], k: Nat) -> Nat = if k == 0 || [TNewline, TIndent, TDedent].contains(ks[k - 1]) then k else line_start(ks, k - 1)
+def stops(t: TokenKind) -> Bool =
+  match t {
+    TKw(w) => w != "true" && w != "false",
+    TSym(s) => ["&&", "||", "==>", "=>", "=", "->", ",", ":", ".."].contains(s),
+    TIdent(_) => false, TInt(_) => false, TStr(_) => false, THole(_) => false,
+    _ => true
+  }
 
-def line_end(ks: Seq[TokenKind], k: Nat) -> Nat = if k >= ks.len || ks[k] == TNewline then k else line_end(ks, k + 1)
+def from_left(ks: Seq[TokenKind], i: Nat, depth: Nat) -> Nat = if i == 0 then 0 else left_at(ks, i, depth, ks[i - 1])
 
-def line_of(ks: Seq[TokenKind], k: Nat) -> String = render_tokens(ks.slice(line_start(ks, k), line_end(ks, k)))
+def left_at(ks: Seq[TokenKind], i: Nat, depth: Nat, t: TokenKind) -> Nat =
+  (if [sym(")"), sym("]"), sym("}")].contains(t) then from_left(ks, i - 1, depth + 1)
+  else if [sym("("), sym("["), sym("{")].contains(t) then (if depth == 0 then i else from_left(ks, i - 1, depth - 1))
+  else if depth == 0 && stops(t) then i
+  else from_left(ks, i - 1, depth))
+
+def from_right(ks: Seq[TokenKind], i: Nat, depth: Nat) -> Nat = if i >= ks.len then ks.len else right_at(ks, i, depth, ks[i])
+
+def right_at(ks: Seq[TokenKind], i: Nat, depth: Nat, t: TokenKind) -> Nat =
+  (if [sym("("), sym("["), sym("{")].contains(t) then from_right(ks, i + 1, depth + 1)
+  else if [sym(")"), sym("]"), sym("}")].contains(t) then (if depth == 0 then i else from_right(ks, i + 1, depth - 1))
+  else if depth == 0 && stops(t) then i
+  else from_right(ks, i + 1, depth))
+
+def comparison(ks: Seq[TokenKind], k: Nat) -> String = render_tokens(ks.slice(from_left(ks, k, 0), from_right(ks, k + 1, 0)))
 
 def reparsed(h: Header, ks: Seq[TokenKind]) -> Option[Item] =
   match parse((emit_header(h) ++ ks ++ [TEnd]).map(k => Token { kind: k, pos: Pos { line: 1, column: 1 } })) { Ok(m) => m.items.get(0), Err(_) => None }
@@ -360,7 +380,7 @@ def item_boundaries(ms: Seq[Module], base: Option[Seq[Outcome]], j: Nat) -> Seq[
 def boundary_at(ms: Seq[Module], base: Option[Seq[Outcome]], j: Nat, ks: Seq[TokenKind], k: Nat, flipped: Seq[TokenKind]) -> Boundary =
   let m = ms[0]
   let same = (match reparsed(m.header, flipped) { Some(i) => outcomes([Module { ..m, items: m.items.slice(0, j) ++ [i] ++ m.items.slice(j + 1, m.items.len) }] ++ ms.slice(1, ms.len)) == base, None => false })
-  Boundary { item: (if line_start(ks, k) == 0 then "" else item_label(m.items[j])), was: line_of(ks, k), now: line_of(flipped, k), pinned: !same }
+  Boundary { item: item_label(m.items[j]), was: comparison(ks, k), now: comparison(flipped, k), pinned: !same }
 
 example guarded_actions_keep_invariants
   check explored(guarded_src) == Traced { found: None, traces: 100, uncalled: [] }
@@ -399,6 +419,6 @@ const stops_src: String = "module m\nstate volatile\n  n: Nat = 0\naction inc() 
 
 example examples_pin_boundaries
   check boundaries([parse(lex(stops_src).unwrap()).unwrap()]) == [
-    Boundary { item: "action inc", was: "when n >= 2 => n", now: "when n > 2 => n", pinned: true },
-    Boundary { item: "query big", was: "otherwise => n > 5", now: "otherwise => n >= 5", pinned: false }
+    Boundary { item: "action inc", was: "n >= 2", now: "n > 2", pinned: true },
+    Boundary { item: "query big", was: "n > 5", now: "n >= 5", pinned: false }
   ]

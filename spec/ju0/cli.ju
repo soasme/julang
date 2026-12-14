@@ -142,8 +142,7 @@ def explore_sources(ss: Seq[Source]) -> CliOutput =
     Ok(p) => explore_report(tried(p), explore(p))
   }
 
-def boundary_lines(b: Boundary) -> String =
-  if b.pinned then "" else "unpinned" ++ (if b.item == "" then "" else " in " ++ b.item) ++ ": " ++ b.was ++ "\n  could be: " ++ b.now ++ "\n"
+def boundary_lines(b: Boundary) -> String = if b.pinned then "" else "unpinned in " ++ b.item ++ ": " ++ b.was ++ "\n  could be: " ++ b.now ++ "\n"
 
 def boundaries_report(bs: Seq[Boundary]) -> CliOutput =
   let unpinned = bs.filter(b => !b.pinned).len
@@ -311,7 +310,7 @@ example exploring_skips_what_cannot_run
 example boundaries_no_example_pins_are_listed
   check boundaries_sources(one("m.ju", "module m\ntype Small = Nat where self < 10\nconst limit: Small = 3\nexample fits\n  check limit == 3\n")) == CliOutput {
     exit_code: 1,
-    stdout: "unpinned: type Small = Nat where self < 10\n  could be: type Small = Nat where self <= 10\nboundaries: 1, unpinned: 1\n",
+    stdout: "unpinned in type Small: self < 10\n  could be: self <= 10\nboundaries: 1, unpinned: 1\n",
     stderr: ""
   }
 

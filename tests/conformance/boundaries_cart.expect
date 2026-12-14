@@ -1,12 +1,12 @@
 $ ju0 boundaries cart.ju
 exit 1
 --- stdout
-unpinned: type Qty = Nat where self <= 10
-  could be: type Qty = Nat where self < 10
-unpinned in action add: when lines.len >= 3 => lines.len
-  could be: when lines.len > 3 => lines.len
-unpinned: invariant small: total() <= 30
-  could be: invariant small: total() < 30
+unpinned in type Qty: self <= 10
+  could be: self < 10
+unpinned in action add: lines.len >= 3
+  could be: lines.len > 3
+unpinned in invariant small: total() <= 30
+  could be: total() < 30
 unpinned in step property lines_only_grow: lines'.len >= lines.len
   could be: lines'.len > lines.len
 boundaries: 4, unpinned: 4

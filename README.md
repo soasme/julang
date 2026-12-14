@@ -43,10 +43,10 @@ $ ju0 explore tests/conformance/counter.ju
 theorems: 0, failed: 0
 traces: 100, failed: 0
 $ ju0 boundaries tests/conformance/counter.ju
-unpinned in action inc: when n + by > 10 => n
-  could be: when n + by >= 10 => n
-unpinned: invariant small: n <= 10
-  could be: invariant small: n < 10
+unpinned in action inc: n + by > 10
+  could be: n + by >= 10
+unpinned in invariant small: n <= 10
+  could be: n < 10
 boundaries: 2, unpinned: 2
 ```
 
