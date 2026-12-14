@@ -6,9 +6,9 @@ module ju.lower
 use std.text.nat_text
 use std.seq.{flat, distinct, upto}
 use ju0.syntax.{Expr, Stmt, Body, Item, Module, Param, Arg, TypeRef, Pattern, MatchArm, FieldInit, FieldDecl, NamedExpr, emit_expr, render_tokens}
-use ju0.eval.{Program, Value, Check, TypeInfo, CtorInfo, type_text, subst, erase}
+use ju0.eval.{Program, Value, Check, TypeInfo, CtorInfo, type_text, subst, erase, free_names}
 use ju.front.{word, lets, numbered, def_params, ordered, overflow_text}
-use ju.ir.{Op, Fn, Unit, function, text, fail, fail_shown, guard, either, kind_error, fallible, as_bool, truth, is_kind, field, item, inc, object, slot, seq_kind, record_kind, ctor_kind}
+use ju.ir.{Op, Fn, Unit, function, text, fail, fail_shown, guard, either, kind_error, fallible, as_bool, truth, is_kind, field, item, inc, object, slot, seq_kind, record_kind, ctor_kind, closure_kind}
 use ju.runtime.runtime
 
 record Lx
@@ -18,6 +18,7 @@ record Lx
   records: Seq[String]
   ctors: Seq[String]
   fields: Seq[String]
+  lambdas: Seq[Expr]
   t: Nat
 
 record Built
@@ -199,6 +200,21 @@ def arms(lx: Lx, v: Nat, xs: Seq[MatchArm], i: Nat) -> Seq[Op] =
     pt => pt.test ++ [If(1, expr(Lx { ..lx, slots: put_all(lx.slots, pt.binds, pt.binds.keys.to_seq, 0), t: pt.next }, xs[i].body), arms(lx, v, xs, i + 1))]
   })
 
+def lambda_key(e: Expr) -> String = render_tokens(emit_expr(e))
+
+def captures(lx: Lx, ps: Seq[String], body: Expr) -> Seq[String] =
+  distinct(free_names(body, ps), 0, []).filter(n => !(n in lx.p.consts) && !(n in lx.p.ctors) && !(n in lx.defs))
+
+def closure_of(lx: Lx, ps: Seq[String], body: Expr) -> Seq[Op] =
+  let cs = captures(lx, ps, body)
+  let k = lx.lambdas.map(x => lambda_key(x)).index_of(lambda_key(ELambda(ps, body))).unwrap()
+  object(closure_kind, cs.len, k) ++ [Set(lx.t)] ++ fill(lx.t, cs.map(c => [Get(lx.slots.get(c).unwrap())]))
+
+def applied(lx: Lx, f: String, args: Seq[Arg]) -> Seq[Op] =
+  ([Get(lx.slots.get(f).unwrap()), Set(lx.t)] ++ guard(is_kind(lx.t, closure_kind) ++ [Prim("eqz")], kind_error(f)) ++
+    (if args.any(a => a.name != None) then fail("E414", "wrong arguments for " ++ f)
+    else [Get(lx.t)] ++ flat(args.map(a => expr(inner(lx), a.value))) ++ fallible("rt_call" ++ nat_text(args.len))))
+
 def named(lx: Lx, n: String) -> Seq[Op] =
   (if n in lx.slots then [Get(lx.slots.get(n).unwrap())]
   else if n in lx.p.consts then value(lx, lx.p.consts.get(n).unwrap())
@@ -223,7 +239,9 @@ def expr(lx: Lx, e: Expr) -> Seq[Op] =
     EBinary(op, a, b) => (if op == "&&" || op == "||" || op == "==>" then logic(lx, op, a, b)
       else expr(lx, a) ++ expr(lx, b) ++ [Set(lx.t + 1), Set(lx.t)] ++ binary(lx.t, op)),
     EIf(c, x, y) => expr(lx, c) ++ [Set(lx.t)] ++ expect_bool(lx.t, "if") ++ [Get(lx.t), Push(6), Prim("eq"), If(1, expr(lx, x), expr(lx, y))],
-    ECall(EVar(f), args) => (if f in lx.defs then called(lx, f, ordered(lx.defs.get(f).unwrap(), args)) else construct(lx, f, args)),
+    ELambda(ps, body) => closure_of(lx, ps, body),
+    ECall(EVar(f), args) => (if f in lx.slots then applied(lx, f, args)
+      else if f in lx.defs then called(lx, f, ordered(lx.defs.get(f).unwrap(), args)) else construct(lx, f, args)),
     _ => []
   }
 
@@ -302,6 +320,53 @@ def invariant_fn(lx: Lx, n: String, inv: NamedExpr) -> Fn =
   let own = Lx { ..lx, slots: numbered(["_"] ++ ds.map(d => d.name), 0, {}), t: ds.len + 1 }
   function("inv_" ++ n ++ "_" ++ inv.name, 1, flat(upto(0, ds.len).map(i => field(0, slot(i)) ++ [Set(i + 1)])) ++ expr(own, inv.expr))
 
+def lambda_fn(lx: Lx, k: Nat, e: Expr) -> Fn =
+  match e {
+    ELambda(ps, body) => (match captures(lx, ps, body) { cs =>
+      function("lam_" ++ nat_text(k), ps.len + 1, flat(upto(0, cs.len).map(i => field(0, slot(i)) ++ [Set(ps.len + 1 + i)])) ++
+        expr(Lx { ..lx, slots: numbered(["_"] ++ ps ++ cs, 0, {}), t: ps.len + cs.len + 1 }, body)) }),
+    _ => function("lam_" ++ nat_text(k), 1, [Push(0)])
+  }
+
+def arity(e: Expr) -> Nat = match e { ELambda(ps, _) => ps.len, _ => 0 }
+
+def call_fn(lx: Lx, n: Nat) -> Fn =
+  function("rt_call" ++ nat_text(n), n + 1, flat(upto(0, lx.lambdas.len).map(k => field(0, 16) ++ [Push(k), Prim("eq"),
+    If(0, (if arity(lx.lambdas[k]) == n then upto(0, n + 1).map(i => Get(i)) ++ [Call("lam_" ++ nat_text(k)), Return] else fail("E414", "wrong arguments for lambda")), [])])) ++ [Push(0)])
+
+def lambdas_in(e: Expr) -> Seq[Expr] =
+  match e {
+    ELambda(_, b) => [e] ++ lambdas_in(b),
+    ECall(f, args) => lambdas_in(f) ++ flat(args.map(a => lambdas_in(a.value))),
+    EField(x, _) => lambdas_in(x),
+    EIndex(x, k) => lambdas_in(x) ++ lambdas_in(k),
+    EUnary(_, x) => lambdas_in(x),
+    EBinary(_, a, b) => lambdas_in(a) ++ lambdas_in(b),
+    EIf(c, a, b) => lambdas_in(c) ++ lambdas_in(a) ++ lambdas_in(b),
+    EMatch(x, arms) => lambdas_in(x) ++ flat(arms.map(a => lambdas_in(a.body))),
+    ERecord(_, base, fs) => (match base { Some(b) => lambdas_in(b), None => [] }) ++ flat(fs.map(f => match f.value { Some(v) => lambdas_in(v), None => [] })),
+    ESeq(xs) => flat(xs.map(x => lambdas_in(x))),
+    EParen(x) => lambdas_in(x),
+    _ => []
+  }
+
+def stmt_lambdas(ss: Seq[Stmt]) -> Seq[Expr] = flat(ss.map(s => match s { SLet(_, e) => lambdas_in(e), SCheck(e) => lambdas_in(e), _ => [] }))
+
+def item_lambdas(i: Item) -> Seq[Expr] =
+  match i {
+    IDef(_, _, _, _, Inline(e)) => lambdas_in(e),
+    IDef(_, _, _, _, Block(ss, e)) => stmt_lambdas(ss) ++ lambdas_in(e),
+    IRecord(_, _, _, invs) => flat(invs.map(v => lambdas_in(v.expr))),
+    ITypeAlias(_, _, Some(r)) => lambdas_in(r),
+    IExample(_, ss) => stmt_lambdas(ss),
+    _ => []
+  }
+
+def distinct_lambdas(xs: Seq[Expr], i: Nat, keys: Seq[String], acc: Seq[Expr]) -> Seq[Expr] =
+  (if i >= xs.len then acc
+  else if keys.contains(lambda_key(xs[i])) then distinct_lambdas(xs, i + 1, keys, acc)
+  else distinct_lambdas(xs, i + 1, keys ++ [lambda_key(xs[i])], acc ++ [xs[i]]))
+
 def checked(lx: Lx, e: Expr) -> Seq[Op] =
   (expr(lx, e) ++ [Set(lx.t), Get(lx.t), Push(6), Prim("eq")] ++
     [If(0, [], [Get(lx.t), Push(2), Prim("eq"), If(0, [Push(0), Push(0)] ++ text("check failed: " ++ render_tokens(emit_expr(e))) ++ [Call("rt_fail"), Return], kind_error("check"))])])
@@ -359,14 +424,15 @@ def used_types(lx: Lx, m: Module) -> Seq[TypeRef] =
 def lower(m: Module, p: Program) -> Unit =
   let records = p.types.keys.to_seq.filter(n => is_record(p.types.get(n).unwrap()))
   let ctors = builtin_ctors ++ p.ctors.keys.to_seq.filter(c => !builtin_ctors.contains(c))
-  let base = Lx { slots: {}, p, defs: def_params(m), records, ctors, fields: [], t: 0 }
+  let base = Lx { slots: {}, p, defs: def_params(m), records, ctors, fields: [], lambdas: distinct_lambdas(flat(m.items.map(i => item_lambdas(i))), 0, [], []), t: 0 }
   let lx = Lx { ..base, fields: distinct(flat(records.map(r => record_parts(base, r).map(d => d.name))), 0, []) }
   let types = closure(lx, used_types(lx, m), [], []).map(t => type_fn(lx, t))
   let invariants = flat(records.map(r => record_invariants(lx, r).map(inv => invariant_fn(lx, r, inv))))
   let fields = lx.fields.map(f => field_fn(lx, f))
   let defs = flat(m.items.map(i => match i { IDef(n, tps, ps, ret, b) => [def_fn(lx, n, tps, ps, ret, b)], _ => [] }))
   let examples = flat(upto(0, p.checks.len).map(k => match p.checks[k] { CExample(_, ss) => [example_fn(lx, k, ss)], CTheorem(_, _) => [] }))
-  Unit { fns: runtime ++ [shown(lx)] ++ types ++ invariants ++ fields ++ defs ++ examples ++ [main_fn(p)], entry: "main" }
+  let closures = upto(0, lx.lambdas.len).map(k => lambda_fn(lx, k, lx.lambdas[k])) ++ upto(0, 4).map(n => call_fn(lx, n))
+  Unit { fns: runtime ++ [shown(lx)] ++ closures ++ types ++ invariants ++ fields ++ defs ++ examples ++ [main_fn(p)], entry: "main" }
 
 example expressions_lower_to_the_stack
   check comparison("<=") == "le_s" && comparison(">=") == "ge_s"

@@ -1,0 +1,25 @@
+module lambdas
+const nums: Seq[Int] = [1, 2, 3, 4]
+def scaled(xs: Seq[Int], k: Int) -> Seq[Int] = xs.map(x => x * k)
+def evens(xs: Seq[Int]) -> Seq[Int] = xs.filter(x => x % 2 == 0)
+def table(n: Nat) -> Seq[Seq[Nat]] = [1, 2].map(i => [n, n + 1].map(j => i * j))
+def twice(n: Int) -> Int =
+  let f = x => x + n
+  f(f(0))
+example lambdas
+  check scaled(nums, 3) == [3, 6, 9, 12] && evens(nums) == [2, 4] && table(2) == [[2, 3], [4, 6]]
+  check nums.all(x => x > 0) && !nums.all(x => x > 1) && nums.any(x => x == 3) && !nums.any(x => x > 9)
+  check twice(5) == 10 && Some(2).map(x => x + 1) == Some(3) && None.map(x => x) == None
+  check Some(1).all(x => x == 1) && !None.any(x => true) && [].all(x => false)
+example filter_needs_bools
+  check evens([1]).len == 0 && [1].filter(x => x) == []
+example all_needs_bools
+  check [1, 2].all(x => 1)
+example arity
+  check [1].map((a, b) => a) == []
+example not_a_function
+  check [1].map(3) == []
+example shown
+  check twice(x => x) == 0
+example stops_early
+  check [1, 0].any(x => 10 / x == 10) && [0].any(x => 1 / x == 0)

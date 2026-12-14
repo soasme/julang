@@ -33,6 +33,8 @@ const record_kind: Nat = 3
 
 const ctor_kind: Nat = 4
 
+const closure_kind: Nat = 5
+
 def max_of(a: Nat, b: Nat) -> Nat = if a > b then a else b
 
 def width(ops: Seq[Op], i: Nat, w: Nat) -> Nat =

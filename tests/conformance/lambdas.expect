@@ -1,0 +1,11 @@
+$ ju0 check lambdas.ju
+exit 1
+--- stdout
+ok   lambdas
+FAIL filter_needs_bools: error[E402] wrong kind of value for filter
+FAIL all_needs_bools: error[E402] wrong kind of value for all
+FAIL arity: error[E414] wrong arguments for lambda
+FAIL not_a_function: error[E402] wrong kind of value for map
+FAIL shown: error[E410] value <function> is not a Int
+FAIL stops_early: error[E403] division by zero
+examples: 7, failed: 6

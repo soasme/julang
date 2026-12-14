@@ -56,7 +56,8 @@ def type_ok(cx: Cx, t: TypeRef) -> Bool =
     (t.name in generic_types && t.args.len == generic_types.get(t.name).unwrap() && t.args.all(a => type_ok(cx, a))))
 
 const methods: Map[String, Nat] = ({}.put("len", 0).put("slice", 2).put("contains", 1).put("get", 1).put("index_of", 1)
-  .put("is_some", 0).put("is_none", 0).put("unwrap", 0).put("get_or", 1).put("or", 1).put("is_ok", 0).put("is_err", 0).put("ok", 0))
+  .put("is_some", 0).put("is_none", 0).put("unwrap", 0).put("get_or", 1).put("or", 1).put("is_ok", 0).put("is_err", 0).put("ok", 0)
+  .put("map", 1).put("filter", 1).put("all", 1).put("any", 1))
 
 def method_gap(cx: Cx, x: Expr, m: String, args: Seq[Arg]) -> Option[String] =
   (if !(m in methods) then Some("method " ++ m)
@@ -80,7 +81,9 @@ def expr_gap(cx: Cx, e: Expr) -> Option[String] =
     EUnary(op, x) => (if op == "-" || op == "!" then expr_gap(cx, x) else Some("operator " ++ op)),
     EBinary(op, a, b) => (if logical.contains(op) || arithmetic.contains(op) || ordering.contains(op) || ["==", "!=", "++", "in", "!in"].contains(op) then first_gap([expr_gap(cx, a), expr_gap(cx, b)]) else Some("operator " ++ op)),
     EIf(c, t, f) => first_gap([expr_gap(cx, c), expr_gap(cx, t), expr_gap(cx, f)]),
-    ECall(EVar(f), args) => (if f in cx.p.ctors && !(f in cx.slots) then first_gap(args.map(a => expr_gap(cx, a.value)))
+    ELambda(ps, b) => expr_gap(Cx { ..cx, slots: bound(cx.slots, ps, 0) }, b),
+    ECall(EVar(f), args) => (if f in cx.slots then (if args.len <= 3 then first_gap(args.map(a => expr_gap(cx, a.value))) else Some("a call to " ++ f ++ " with so many arguments"))
+      else if f in cx.p.ctors then first_gap(args.map(a => expr_gap(cx, a.value)))
       else if !(f in cx.defs) then Some("a call to " ++ f)
       else if !arity_ok(cx.defs.get(f).unwrap(), args) then Some("the arguments to " ++ f)
       else first_gap(args.map(a => expr_gap(cx, a.value)))),

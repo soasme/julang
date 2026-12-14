@@ -4,7 +4,7 @@ module ju.runtime
   verify standard
 
 use std.seq.distinct
-use ju.ir.{Op, Fn, function, text, fail, fail_shown, guard, either, kind_error, is_kind, field, item, byte_at, inc, tagged, truth, object, slot, string_kind, seq_kind, ctor_kind}
+use ju.ir.{Op, Fn, function, text, fail, fail_shown, guard, either, kind_error, is_kind, field, item, byte_at, inc, tagged, truth, object, slot, string_kind, seq_kind, ctor_kind, closure_kind}
 
 const none_id: Nat = 0
 
@@ -21,6 +21,21 @@ def is_id(i: Nat, id: Nat) -> Seq[Op] = field(i, 16) ++ [Push(id), Prim("eq")]
 def only(test: Seq[Op], m: String) -> Seq[Op] = guard(test ++ [Prim("eqz")], fail("E418", "no method " ++ m))
 
 def inner(i: Nat) -> Seq[Op] = field(i, slot(0))
+
+def returned() -> Seq[Op] = [Load("failed"), If(0, [Push(0), Return], [])]
+
+def needs_function(m: String) -> Seq[Op] = guard(is_kind(1, closure_kind) ++ [Prim("eqz")], kind_error(m))
+
+def applied(i: Nat, k: Nat) -> Seq[Op] = [Get(1)] ++ item(i, k) ++ [Call("rt_call1")] ++ returned()
+
+def as_test(m: String, k: Nat) -> Seq[Op] = [Set(k)] ++ guard([Get(k), Push(3), Prim("and"), Push(2), Prim("ne")], kind_error(m))
+
+def quantified(m: String, stop: Nat) -> Seq[Op] =
+  (needs_function(m) ++ [Push(0), Set(2), Push(1), Set(4)] ++
+    [While([Get(4), Get(2)] ++ field(0, 8) ++ [Prim("lt_s"), Prim("and")], applied(0, 2) ++ as_test(m, 3) ++ [Get(3), Push(stop), Prim("eq"), If(0, [Push(0), Set(4)], inc(2))]),
+      Get(4), If(1, [Push(8 - stop)], [Push(stop)])])
+
+def option_apply(m: String, none: Seq[Op], some: Seq[Op]) -> Seq[Op] = needs_function(m) ++ either(is_id(0, some_id), [Get(1)] ++ inner(0) ++ [Call("rt_call1")] ++ returned() ++ some, none)
 
 def put(s: String) -> Seq[Op] = text(s) ++ [Call("rt_put"), Prim("drop")]
 
@@ -51,9 +66,10 @@ const writing: Seq[Fn] = [
     either([Get(0), Push(1), Prim("and")], [Get(0), Push(1), Prim("shr_s"), Call("rt_put_int")],
       either([Get(0), Push(3), Prim("and"), Push(2), Prim("eq")], either([Get(0), Push(6), Prim("eq")], put("true") ++ [Push(0)], put("false") ++ [Push(0)]),
         either(is_kind(0, string_kind), [Get(0), Call("rt_put_quoted")],
+          either(is_kind(0, closure_kind), put("<function>") ++ [Push(0)],
           either(is_kind(0, seq_kind) ++ [Prim("eqz")], [Get(0), Call("rt_put_object")],
           put_byte([Push(91)]) ++ [Push(0), Set(1), While([Get(1)] ++ field(0, 8) ++ [Prim("lt_s")], [Get(1), If(0, put(", "), [])] ++ item(0, 1) ++ [Call("rt_put_value"), Prim("drop")] ++ inc(1))] ++
-            put_byte([Push(93)]) ++ [Push(0)])))))
+            put_byte([Push(93)]) ++ [Push(0)]))))))
 ]
 
 const failing: Seq[Fn] = [
@@ -117,6 +133,15 @@ const values: Seq[Fn] = [
     either([Get(2), Push(0), Prim("ge_s"), Get(2)] ++ field(0, 8) ++ [Prim("lt_s"), Prim("and")], item(0, 2) ++ [Call("rt_some")], [Call("rt_none")]))),
   function("rt_index_of", 2, (no_method(0, seq_kind, "index_of") ++ [Push(0), Set(2), Push(0), Set(3), While([Get(2)] ++ field(0, 8) ++ [Prim("lt_s"), Get(3), Prim("eqz"), Prim("and")], item(0, 2) ++ [Get(1), Call("rt_same"), Push(6), Prim("eq"), Set(3), Get(3), Prim("eqz"), If(0, inc(2), [])]),
     Get(3), If(1, tagged(2) ++ [Call("rt_some")], [Call("rt_none")])])),
+  function("rt_map", 2, either(id_in(0, none_id), option_apply("map", [Call("rt_none")], [Call("rt_some")]), no_method(0, seq_kind, "map") ++ needs_function("map") ++
+    field(0, 8) ++ [Call("rt_seq"), Set(3), Push(0), Set(2), While([Get(2)] ++ field(0, 8) ++ [Prim("lt_s")], [Get(3), Push(24), Prim("add"), Get(2), Push(8), Prim("mul"), Prim("add")] ++ applied(0, 2) ++ [Set(4)] ++
+      guard(is_kind(4, closure_kind), fail("E417", "functions cannot be stored or compared")) ++ [Get(4), Prim("store64")] ++ inc(2)), Get(3)])),
+  function("rt_filter", 2, (no_method(0, seq_kind, "filter") ++ needs_function("filter") ++
+    field(0, 8) ++ [Call("rt_seq"), Set(3), Push(0), Set(2), Push(0), Set(5), While([Get(2)] ++ field(0, 8) ++ [Prim("lt_s")], applied(0, 2) ++ as_test("filter", 4) ++
+      [Get(4), Push(6), Prim("eq"), If(0, [Get(3), Push(24), Prim("add"), Get(5), Push(8), Prim("mul"), Prim("add")] ++ item(0, 2) ++ [Prim("store64")] ++ inc(5), [])] ++ inc(2)),
+    Get(3), Push(8), Prim("add"), Get(5), Prim("store64"), Get(3)])),
+  function("rt_all", 2, either(id_in(0, none_id), option_apply("all", [Push(6)], as_test("all", 3) ++ [Get(3)]), no_method(0, seq_kind, "all") ++ quantified("all", 2))),
+  function("rt_any", 2, either(id_in(0, none_id), option_apply("any", [Push(2)], as_test("any", 3) ++ [Get(3)]), no_method(0, seq_kind, "any") ++ quantified("any", 6))),
   function("rt_contains", 2, no_method(0, seq_kind, "contains") ++ [Get(0), Get(1), Call("rt_find"), Push(4), Prim("mul"), Push(2), Prim("add")])
 ]
 

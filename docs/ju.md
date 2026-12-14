@@ -52,13 +52,14 @@ examples: 1, failed: 0
 - string literals of ASCII characters, `++`, `len`, and comparisons, which order strings as ju0 does;
 - sequence literals, indexing, `++`, `len`, `slice`, `contains`, `get`, `index_of`, `in` and `!in`, and `==` that compares values all the way down;
 - `record` with its invariants, `{ ..base, field: value }` and field access; `enum` and its constructors, `Some`, `None`, `Ok` and `Err` among them, with the methods of `Option` and `Result` that take no function;
-- `match` over every kind of pattern, and `type` with a refinement.
+- `match` over every kind of pattern, and `type` with a refinement;
+- lambdas, which capture the values they use, as arguments to `map`, `filter`, `all` and `any` or as values a def calls.
 
 Anything else is error E900, which names what ju can't compile yet, such as `record R` or `expression [1].len`.
 
 ## How the code works
 
-Every value is one 64-bit word. An `Int` n is `2n + 1`; `false` is 2 and `true` is 6; anything else is the address of an object on the heap, whose low three bits are 0. So a tag check is one instruction, and so is the test that tells a Bool from an Int. An object starts with three words: its kind, its length and an id, which says which record or constructor it is. A string's bytes, or the words of a sequence, record or constructor, follow. So equality, printing and patterns work the same way on every kind. Each type the module uses gets a function that checks a value against it, so a `Seq[Nat]` reports the element that isn't a `Nat`, and a refinement reports E411, as ju0 does. A field access looks up the record's id, and each record invariant is a function. The heap is 256 MiB of zeroed memory, and the runtime takes from it in order and never gives back: a program that `ju0 check` runs is short-lived. Arithmetic works on tagged words directly. For example, `a + b` is `(a - 1) + b`, and the processor's overflow flag catches a result that doesn't fit.
+Every value is one 64-bit word. An `Int` n is `2n + 1`; `false` is 2 and `true` is 6; anything else is the address of an object on the heap, whose low three bits are 0. So a tag check is one instruction, and so is the test that tells a Bool from an Int. An object starts with three words: its kind, its length and an id, which says which record or constructor it is. A string's bytes, or the words of a sequence, record or constructor, follow. So equality, printing and patterns work the same way on every kind. Each type the module uses gets a function that checks a value against it, so a `Seq[Nat]` reports the element that isn't a `Nat`, and a refinement reports E411, as ju0 does. A field access looks up the record's id, and each record invariant is a function. A lambda is a function too, and its value is a closure object: the lambda's id and the values it captures. Calling one goes through a function that dispatches on the id. The heap is 256 MiB of zeroed memory, and the runtime takes from it in order and never gives back: a program that `ju0 check` runs is short-lived. Arithmetic works on tagged words directly. For example, `a + b` is `(a - 1) + b`, and the processor's overflow flag catches a result that doesn't fit.
 
 Every target runs the same IR, so it computes the same way. ju0's checks are compiled in, because they are part of what a program means. A value of the wrong kind is E402. Division by zero is E403. A parameter or result outside `Nat` or `Bool` is E410, with the value. Calls that nest deeper than 10000 are E421. In the IR, a failure records its error and returns, and every call returns at once when a failure is recorded, up to the example, which prints `FAIL` and lets the next one run. Returning works on every target; WebAssembly has no other way to unwind the stack.
 
@@ -68,5 +69,5 @@ A def is an IR function. Its caller pushes the arguments, and the def keeps them
 
 - `Int` is unbounded in JuLang but 62 bits in ju so far. A result outside that range is error E900 where ju0 would go on. Compiling big integers is the next step.
 - Strings outside ASCII don't compile yet: JuLang has no way yet to get a character's code point, which ju needs to encode one as UTF-8.
-- Sets, maps, lambdas, and so the methods that take a function, state and actions don't compile yet, and neither do modules that `use` others.
+- Sets, maps, state and actions don't compile yet, and neither do modules that `use` others.
 - No Windows target yet.
