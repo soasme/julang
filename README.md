@@ -106,6 +106,7 @@ make key      # the cache key of spec/ju0
 | [`spec/ju0/`](spec/ju0) | The spec of ju0, the only source of truth for what ju0 does |
 | [`docs/ju.md`](docs/ju.md) | ju, the compiler: what it compiles, how its code works, and how it is bootstrapped |
 | [`spec/ju/`](spec/ju) | The spec of ju, in JuLang |
+| [`std/`](std) | The standard library: JuLang modules ju0's spec, ju's spec and any other spec can use |
 | [`tests/conformance/`](tests/conformance) | Commands and the exact output the spec requires |
 | `cache/ju0/` | The cache entry, outside git |
 

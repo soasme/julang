@@ -3,7 +3,9 @@ module ju0.eval
   edition 2027
   verify standard
 
-use ju0.lexer.{TokenKind, join, join_sep, int_text, nat_text, quote, lex}
+use std.text.{join_sep, nat_text, int_text, quote}
+use std.seq.{flat, distinct}
+use ju0.lexer.{TokenKind, lex}
 use ju0.syntax.{TypeRef, Pattern, Expr, Arg, FieldInit, MatchArm, Stmt, Body, Arm, Param, FieldDecl, NamedExpr, Variant, StateVar, OpKind, Item, Module, Line, emit, emit_item, emit_expr, render_tokens, strip_prime, parse, parse_line}
 
 enum Value {
@@ -221,9 +223,6 @@ def show(v: Value) -> String =
     VCtor(_, _, n, xs) => (if xs.len == 0 then n else n ++ "(" ++ join_sep(xs.map(x => show(x)), ", ") ++ ")"),
     VFun(_) => "<function>"
   }
-
-def flat[T](xss: Seq[Seq[T]]) -> Seq[T] =
-  if xss.len == 0 then [] else xss[0] ++ flat(xss.slice(1, xss.len))
 
 def first_duplicate(xs: Seq[String]) -> Option[String] = dup_from(xs, 0)
 
@@ -461,9 +460,6 @@ def item_label(i: Item) -> String =
   }
 
 def literal(k: TokenKind) -> Seq[Value] = match k { TInt(n) => [VInt(n)], TStr(s) => [VStr(s)], _ => [] }
-
-def distinct[T](xs: Seq[T], i: Nat, acc: Seq[T]) -> Seq[T] =
-  if i >= xs.len then acc else distinct(xs, i + 1, (if acc.contains(xs[i]) then acc else acc ++ [xs[i]]))
 
 record ImportName
   name: String

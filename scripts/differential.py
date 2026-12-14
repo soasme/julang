@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SPEC = [ROOT / "spec/ju0" / f for f in ("cli.ju", "lexer.ju", "syntax.ju", "eval.ju", "explore.ju")]
+SPEC = [ROOT / "spec/ju0" / f for f in ("cli.ju", "lexer.ju", "syntax.ju", "eval.ju", "explore.ju")] + [ROOT / "std/text.ju", ROOT / "std/seq.ju"]
 CORPUS = sorted((ROOT / "tests/conformance").glob("*.ju"))
 PIECES = ["(", ")", "[", "]", "{", "}", ",", ".", ":", "=", "=>", "->", "'", '"', "\n", "  ", "\t", "#",
           "let ", "check ", "if ", "then ", "else ", "match ", "x", "Y", "1", "0", "-", "+", "*", "/", "%",

@@ -3,7 +3,8 @@ module ju0.syntax
   edition 2027
   verify standard
 
-use ju0.lexer.{Pos, Token, TokenKind, keywords, kinds, lex, is_alpha, is_digit, join, nat_text, quote}
+use std.text.{is_digit, is_alpha, join, lines, nat_text, quote}
+use ju0.lexer.{Pos, Token, TokenKind, keywords, kinds, lex}
 
 record TypeRef
   name: String
@@ -993,8 +994,6 @@ def fmt_items(items: Seq[Item], i: Nat) -> String =
   else (if i > 0 && grouped(items[i - 1], items[i]) then "" else "\n") ++ layout(emit_item(items[i]), 0, 0, []) ++ fmt_items(items, i + 1))
 
 def fmt(m: Module) -> String = layout(emit_header(m.header), 0, 0, []) ++ fmt_items(m.items, 0)
-
-def lines(xs: Seq[String]) -> String = join(xs.map(x => x ++ "\n"))
 
 def items_of(src: String) -> Seq[Item] = parse(lex(src).unwrap()).unwrap().items
 

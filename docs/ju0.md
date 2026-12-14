@@ -4,6 +4,8 @@ ju0 is the smallest JuLang toolchain worth having. It reads specs written in the
 
 The spec of ju0 is in [`spec/ju0/`](../spec/ju0). It is written in JuLang, and it is the only source of truth. Nothing else describes what ju0 does. This page explains how to use the spec.
 
+The spec uses the standard library in [`std/`](../std): `std.text` for joining, printing and splitting text, and `std.seq` for flattening, deduplicating and counting. These are ordinary JuLang modules with their own examples, shared by ju0's spec and ju's. Like any other module a spec uses, they go on the command line, as in `ju0 check spec/ju0/lexer.ju std/text.ju std/seq.ju`.
+
 | File | Defines |
 | --- | --- |
 | `lexer.ju` | Characters to tokens, including the layout tokens `TNewline`, `TIndent` and `TDedent`, and the comment ban |
@@ -143,12 +145,12 @@ The design says the implementation is a cache: you can delete it and regenerate 
 
 ## Materializing the spec
 
-When `spec/ju0/` changes, its key changes, and every entry is stale. Someone, a person or a coding agent, materializes the spec again:
+When `spec/ju0/` or `std/` changes, the key changes, and every entry is stale. Someone, a person or a coding agent, materializes the spec again:
 
 1. **Start from the last entry.** `make fetch` gets the entry for the current key if one exists. Otherwise, start from the previous entry, since most spec changes need a small code change.
-2. **Brief.** Give the materializer the files in `spec/ju0/`, the conformance cases, and this brief:
+2. **Brief.** Give the materializer the files in `spec/ju0/` and `std/`, the conformance cases, and this brief:
 
-   > `spec/ju0/` is the complete spec of a CLI called `ju0`, and `cache/ju0/` is its implementation. Change the implementation so it does exactly what the spec says: no behaviour the spec doesn't define, and none left out. Every `example` in the spec is an acceptance test, and so is every case in `tests/conformance/`. Mirror new examples as tests in the implementation. Then write the output of `make key` into `cache/ju0/receipt` as `spec <key>`, and run `make check`.
+   > `spec/ju0/`, with the modules it uses from `std/`, is the complete spec of a CLI called `ju0`, and `cache/ju0/` is its implementation. Change the implementation so it does exactly what the spec says: no behaviour the spec doesn't define, and none left out. Every `example` in the spec is an acceptance test, and so is every case in `tests/conformance/`. Mirror new examples as tests in the implementation. Then write the output of `make key` into `cache/ju0/receipt` as `spec <key>`, and run `make check`.
 
 3. **Gate.** `make check` is the only judge. Its failures are the counterexamples: a conformance case names the command, and the expected and actual output; a failed example names the check. Feed them back to the materializer until the gate passes.
 4. **Publish.** `make publish` puts the entry in the remote cache, so CI and everyone else get it from there.

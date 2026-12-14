@@ -1,0 +1,23 @@
+module std.seq
+  owners ju_core
+  edition 2027
+  verify standard
+
+def flat[T](xss: Seq[Seq[T]]) -> Seq[T] =
+  if xss.len == 0 then [] else xss[0] ++ flat(xss.slice(1, xss.len))
+
+def distinct[T](xs: Seq[T], i: Nat, acc: Seq[T]) -> Seq[T] =
+  if i >= xs.len then acc else distinct(xs, i + 1, (if acc.contains(xs[i]) then acc else acc ++ [xs[i]]))
+
+def upto(i: Nat, n: Nat) -> Seq[Nat] = if i >= n then [] else [i] ++ upto(i + 1, n)
+
+example sequences_flatten
+  check flat([[1], [], [2, 3]]) == [1, 2, 3]
+  check flat([[]]) == [] && flat([["a"]]) == ["a"]
+
+example sequences_lose_repeats
+  check distinct([3, 1, 3, 2, 1], 0, []) == [3, 1, 2]
+  check distinct([1, 2], 1, [5]) == [5, 2]
+
+example ranges_count_up
+  check upto(0, 3) == [0, 1, 2] && upto(2, 2) == [] && upto(3, 1) == []

@@ -13,7 +13,8 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SPECS = [ROOT / "spec/ju/compile.ju"] + [ROOT / f"spec/ju0/{n}.ju" for n in ["lexer", "syntax", "eval", "explore", "cli"]]
+SPECS = ([ROOT / "spec/ju/compile.ju"] + [ROOT / f"spec/ju0/{n}.ju" for n in ["lexer", "syntax", "eval", "explore", "cli"]]
+         + [ROOT / f"std/{n}.ju" for n in ["text", "seq"]])
 
 
 def quote(s):

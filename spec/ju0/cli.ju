@@ -3,9 +3,11 @@ module ju0.cli
   edition 2027
   verify standard
 
-use ju0.lexer.{Pos, LexError, LexErrorKind, lex, join, join_sep, nat_text}
+use std.text.{join, join_sep, lines, nat_text, split_lines, is_blank}
+use std.seq.{flat, distinct}
+use ju0.lexer.{Pos, LexError, LexErrorKind, lex}
 use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text, fmt}
-use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, EvalError, load, eval, advanced, run_check, show, error_message, error_text, distinct, flat}
+use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, EvalError, load, eval, advanced, run_check, show, error_message, error_text}
 use ju0.explore.{Traced, Tried, Boundary, Told, Found, Rival, Change, is_error, explore, tried, told, call_text, boundaries, reaching, steps}
 
 record CliOutput
@@ -210,15 +212,6 @@ def boundaries_sources(ss: Seq[Source]) -> CliOutput =
     Ok(_) => boundaries_report(boundaries(parse_sources(ss, 0, []).unwrap()))
   }
 
-def split_from(cs: Seq[String], i: Nat, cur: String, acc: Seq[String]) -> Seq[String] =
-  (if i >= cs.len then (if cur == "" then acc else acc ++ [cur])
-  else if cs[i] == "\n" then split_from(cs, i + 1, "", acc ++ [cur])
-  else split_from(cs, i + 1, cur ++ cs[i], acc))
-
-def split_lines(s: String) -> Seq[String] = split_from(s.chars, 0, "", [])
-
-def is_blank(l: String) -> Bool = l.chars.all(c => c == " ")
-
 def session(p: Program, env: Map[String, Value], st: Map[String, Value], ls: Seq[String]) -> String =
   if ls.len == 0 then "" else session_line(p, env, st, ls[0], ls.slice(1, ls.len))
 
@@ -261,8 +254,6 @@ def run_session(ss: Seq[Source], input: String) -> CliOutput =
   }
 
 def one(path: String, text: String) -> Seq[Source] = [Source { path, text }]
-
-def lines(xs: Seq[String]) -> String = join(xs.map(x => x ++ "\n"))
 
 const counter_src: String = lines([
   "module counter",

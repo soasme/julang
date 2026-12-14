@@ -18,6 +18,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SPEC = ROOT / "spec/ju0"
+LIB = [ROOT / "std/text.ju", ROOT / "std/seq.ju"]
 SELF = [["lexer.ju"], ["syntax.ju", "lexer.ju"], ["eval.ju", "lexer.ju", "syntax.ju"],
         ["explore.ju", "lexer.ju", "syntax.ju", "eval.ju"], ["cli.ju", "lexer.ju", "syntax.ju", "eval.ju", "explore.ju"]]
 SWAPS = [("==", "!="), ("!=", "=="), ("<=", "<"), (">=", ">"), (" < ", " <= "), (" > ", " >= "), ("&&", "||"),
@@ -45,7 +46,7 @@ def gate(ju0, tmp):
             return False
     py = sys.executable
     return (ok([py, ROOT / "scripts/conformance.py", ju0, ROOT / "tests/conformance"])
-            and all(ok([ju0, mode, *[SPEC / f for f in fs]]) for fs in SELF for mode in ["check", "explore"])
+            and all(ok([ju0, mode, *[SPEC / f for f in fs], *LIB]) for fs in SELF for mode in ["check", "explore"])
             and ok([py, ROOT / "scripts/differential.py", ju0, "300", "0"]))
 
 

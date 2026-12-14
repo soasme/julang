@@ -3,6 +3,8 @@ module ju0.lexer
   edition 2027
   verify standard
 
+use std.text.{digit_chars, is_digit, is_alpha, join, nat_text, int_text, quote}
+
 record Pos
   line: Nat
   column: Nat
@@ -38,8 +40,6 @@ const symbols2: Seq[String] = ["=>", "==", "!=", "<=", ">=", "->", "++", "&&", "
 const symbols1: Seq[String] = ["(", ")", "[", "]", "{", "}", ",", ":", ".", "=", "<", ">", "+", "-", "*", "/", "%", "!"]
 const openers: Seq[String] = ["(", "[", "{"]
 const closers: Seq[String] = [")", "]", "}"]
-const digit_chars: Seq[String] = "0123456789".chars
-
 record Lx
   i: Nat
   line: Nat
@@ -63,30 +63,9 @@ record StrFail
   kind: LexErrorKind
   at: Nat
 
-def is_digit(c: String) -> Bool = c >= "0" && c <= "9"
-
-def is_alpha(c: String) -> Bool = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_"
-
 def digit_value(c: String) -> Nat = digit_chars.index_of(c).unwrap()
 
 def min_int(a: Int, b: Int) -> Int = if a < b then a else b
-
-def join(xs: Seq[String]) -> String = if xs.len == 0 then "" else xs[0] ++ join(xs.slice(1, xs.len))
-
-def join_sep(xs: Seq[String], s: String) -> String =
-  (if xs.len == 0 then ""
-  else if xs.len == 1 then xs[0]
-  else xs[0] ++ s ++ join_sep(xs.slice(1, xs.len), s))
-
-def nat_text(n: Nat) -> String =
-  if n < 10 then digit_chars[n] else nat_text(n / 10) ++ digit_chars[n % 10]
-
-def int_text(n: Int) -> String = if n < 0 then "-" ++ nat_text(-n) else nat_text(n)
-
-def escape_char(c: String) -> String =
-  match c { "\"" => "\\\"", "\\" => "\\\\", "\n" => "\\n", "\t" => "\\t", _ => c }
-
-def quote(s: String) -> String = "\"" ++ join(s.chars.map(c => escape_char(c))) ++ "\""
 
 def kinds(ts: Seq[Token]) -> Seq[TokenKind] = ts.map(t => t.kind)
 

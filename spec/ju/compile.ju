@@ -3,9 +3,10 @@ module ju.compile
   edition 2027
   verify standard
 
-use ju0.lexer.{join, nat_text, quote}
+use std.text.{join, nat_text, quote}
+use std.seq.{flat, upto}
 use ju0.syntax.{Expr, Stmt, Body, Item, Module, Param, Arg, TypeRef, emit_expr, render_tokens}
-use ju0.eval.{Program, Value, Check, flat, item_label}
+use ju0.eval.{Program, Value, Check, item_label}
 use ju0.cli.{Source, load_sources, parse_sources}
 
 record Cx
@@ -29,8 +30,6 @@ const logical: Seq[String] = ["&&", "||", "==>"]
 const most_slots: Nat = 500
 
 const overflow_text: String = "integer outside the 62 bits ju compiles so far"
-
-def upto(i: Nat, n: Nat) -> Seq[Nat] = if i >= n then [] else [i] ++ upto(i + 1, n)
 
 def power16(k: Nat) -> Int = if k == 0 then 1 else 65536 * power16(k - 1)
 
