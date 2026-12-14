@@ -963,6 +963,21 @@ example quantifiers_reach_right
 example uses_name_modules
   check items_of("module m\nuse a.b.{x, Y}\nuse a.c\n") == [IUse(["a", "b"], ["x", "Y"]), IUse(["a"], ["c"])]
 
+example well_formedness_sits_on_its_boundaries
+  check upper("Z") && strip_prime("") == ""
+  check !binary_ok("==>", EBinary("==>", EVar("a"), EVar("b")), EVar("c")) && binary_ok("==>", EVar("a"), EBinary("==>", EVar("b"), EVar("c")))
+  check !binary_ok("<", EBinary("<", EVar("a"), EVar("b")), EVar("c")) && !binary_ok("<", EVar("a"), EBinary("<", EVar("b"), EVar("c")))
+  check binary_ok("+", EBinary("+", EVar("a"), EVar("b")), EVar("c")) && !binary_ok("+", EVar("a"), EBinary("+", EVar("b"), EVar("c")))
+  check wf_expr(ECall(ECall(EVar("f"), []), [])) && wf_expr(EField(ECall(EVar("f"), []), "x")) && wf_expr(EIndex(ECall(EVar("f"), []), EInt(0)))
+  check wf_expr(EUnary("-", EUnary("-", EInt(1)))) && wf_expr(ELambda(["x"], EVar("x"))) && wf_expr(ESet([EInt(1)]))
+  check wf_expr(EMatch(EBinary("==>", EVar("a"), EVar("b")), [MatchArm { pattern: PWild, body: EInt(0) }]))
+  check wf_expr(EQuant("forall", [Param { name: "x", ty: int_type }], EBool(true)))
+  check wf_stmt(SRepeat(EInt(1), [SCheck(EBool(true))])) && wf_arms([Arm { guard: Some(EBinary("==>", EVar("a"), EVar("b"))), body: Inline(EInt(0)) }])
+  check wf_item(IRecord("R", [], [FieldDecl { name: "a", ty: int_type }], [])) && wf_item(IEnum("E", [], [Variant { name: "A", payload: [] }]))
+  check wf_item(IState(Volatile, [StateVar { name: "n", ty: int_type, init: EInt(0) }])) && wf_item(IExample("e", [SCheck(EBool(true))]))
+  check wf_item(IUse(["a"], ["b"])) && wf_header(Header { path: ["m"], owner_names: [], edition_year: None, verify_level: None })
+  check is_prefix([TEnd], [TEnd])
+
 example holes_stand_for_expressions
   check items_of("module m\ndef f(x: Int) -> Int = ?later\n") == [IDef("f", [], [Param { name: "x", ty: int_type }], int_type, Inline(EHole("later")))]
   check parse(lex("module m\ndef f(x: Int) -> Int = ?Later\n").unwrap()) == Err(SyntaxError { pos: Pos { line: 2, column: 24 }, found: THole("Later") })

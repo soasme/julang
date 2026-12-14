@@ -1418,6 +1418,25 @@ example failures_have_codes
 example results_know_their_side
   check shown("Err(1).is_err && !Ok(1).is_err && Ok(1).is_ok && !Err(1).is_ok") == "true"
 
+example comparisons_sit_on_their_boundaries
+  check shown("[1 < 2, 2 < 2, 2 <= 2, 3 <= 2, 3 > 2, 2 > 2, 2 >= 2, 1 >= 2]") == "[true, false, true, false, true, false, true, false]"
+  check shown("[\"a\" < \"b\", \"b\" < \"b\", \"b\" <= \"b\", \"c\" <= \"b\", \"c\" > \"b\", \"b\" > \"b\", \"b\" >= \"b\", \"a\" >= \"b\"]") == "[true, false, true, false, true, false, true, false]"
+  check shown("{\"b\", \"a\", \"b\"}") == "{\"a\", \"b\"}" && shown("{}.put(2, 1).put(1, 1).put(1, 2)") == "{1: 2, 2: 1}"
+
+example sequences_stop_at_their_bounds
+  check shown("[[1, 2].slice(0, 2), [1, 2].slice(2, 2), [1, 2].slice(1, 1), [5].get(0), [5].get(1)]") == "[[1, 2], [], [], Some(5), None]"
+  check shown("[5][0]") == "5" && shown("[1, 2].slice(0, 5)") == "error[E405] index out of range: 5" && shown("[1, 2].slice(-1, 1)") == "error[E405] index out of range: -1"
+  check shown("[[1, 2, 3].filter(x => x > 1), [1, 2].map(x => x + 1), [[1].all(x => x > 0), [1].any(x => x > 1)]]") == "[[2, 3], [2, 3], [true, false]]"
+
+const tour_src: String = "module m\nrecord P\n  x: Int\n  y: Nat\n  invariant ordered: x <= y\nenum E { A, B(Int, Nat) }\ndef total(xs: Seq[Nat], m: Map[String, Nat]) -> Nat = xs.len + m.len\ndef moved(p: P) -> P = P { ..p, y: p.y + 1 }\ndef sum(e: E) -> Int = match e { A => 0, B(a, b) => a + b }\nstate volatile\n  n: Nat = 0\naction bump(by: Nat) -> Nat\n  let m = n + by\n  otherwise =>\n    n' = m\n    m\nquery get() -> Nat\n  otherwise => n\nexample twice\n  repeat 2\n    let r = bump(by: 1)\n  repeat 0\n    let s = bump(by: 1)\n  check get() == 2\n"
+
+example a_small_program_checks_every_part
+  let tour = load([parse(lex(tour_src).unwrap()).unwrap()]).unwrap()
+  check [shown_in(tour, "P { x: 0, y: 0 }"), shown_in(tour, "P { x: 1, y: 0 }"), shown_in(tour, "P { x: 0, y: 0, z: 1 }"), shown_in(tour, "moved(P { x: 0, y: 0 })")] == ["P { x: 0, y: 0 }", "error[E412] invariant P.ordered violated", "error[E413] bad field z", "P { x: 0, y: 1 }"]
+  check [shown_in(tour, "B(1, 0)"), shown_in(tour, "B(1, -1)"), shown_in(tour, "total([1, 0], {}.put(\"a\", 0))")] == ["B(1, 0)", "error[E410] value -1 is not a Nat", "3"]
+  check [shown_in(tour, "sum(B(2, 3))"), shown_in(tour, "{}.put(1, 2).map_values(v => v + 1)")] == ["5", "{1: 3}"]
+  check tour.checks.map(c => run_check(tour, c)) == [CheckResult { name: "twice", outcome: Passed }]
+
 example recursion_is_bounded
   let p = load([parse(lex("module m\ndef down(n: Int) -> Int = if n == 0 then 0 else down(n - 1)\n").unwrap()).unwrap()]).unwrap()
   let near = Program { ..p, depth: max_depth - 3 }
