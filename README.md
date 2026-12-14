@@ -39,6 +39,9 @@ $ ju0 check tests/conformance/counter.ju
 ok   counts_up
 ok   stops_at_ten
 examples: 2, failed: 0
+$ ju0 explore tests/conformance/counter.ju
+theorems: 0, failed: 0
+traces: 100, failed: 0
 ```
 
 ## Install
@@ -57,19 +60,20 @@ Download ju0 for your platform from the [latest release](https://github.com/soas
 For example, on Linux:
 
 ```
-curl -sSfLO https://github.com/soasme/julang/releases/download/v0.1.0/ju0-0.1.0-x86_64-unknown-linux-gnu.tar.gz
-tar -xzf ju0-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+curl -sSfLO https://github.com/soasme/julang/releases/download/v0.2.0/ju0-0.2.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf ju0-0.2.0-x86_64-unknown-linux-gnu.tar.gz
 ./ju0 check counter.ju
 ```
 
-Every binary passed the conformance cases on its platform before it was published.
+Every binary passed the conformance cases, the spec's own examples and the differential test on its platform before it was published.
 
 ## What runs today
 
-[ju0](docs/ju0.md) is the bootstrap interpreter. It runs a spec's examples and lets you drive its actions line by line. ju0 is itself specified in JuLang, in [`spec/ju0/`](spec/ju0), and this repository treats its own implementation the way the language treats every implementation:
+[ju0](docs/ju0.md) is the bootstrap interpreter. It runs a spec's examples, lets you drive its actions line by line, and explores a spec for bugs no example covers: it tests theorems on drawn values, and searches random traces of actions for a broken invariant. ju0 is itself specified in JuLang, in [`spec/ju0/`](spec/ju0), and this repository treats its own implementation the way the language treats every implementation:
 - The spec is in git. The implementation is not. It is a cache entry in `cache/ju0/`, currently in Rust.
 - `make check` accepts the entry only when its receipt names the current spec and it passes every [conformance case](tests/conformance). Each case gives the exact output, taken from the spec's examples.
 - ju0 runs its own spec: the lexer, parser and evaluator in `spec/ju0/` are written in the language ju0 runs, and `make check` has the entry run their examples.
+- `make check` also runs a differential test: on generated programs, the entry must print what its spec, run by the entry, says it prints.
 - A release publishes the entry's source, and binaries for Linux, macOS and Windows on x86-64 and Arm64.
 
 ```
