@@ -39,7 +39,7 @@ def option_apply(m: String, none: Seq[Op], some: Seq[Op]) -> Seq[Op] = needs_fun
 
 def put(s: String) -> Seq[Op] = text(s) ++ [Call("rt_put"), Prim("drop")]
 
-def put_byte(b: Seq[Op]) -> Seq[Op] = [Load("cursor")] ++ b ++ [Prim("store8"), Load("cursor"), Push(1), Prim("add"), Store("cursor")]
+def put_byte(b: Seq[Op]) -> Seq[Op] = [Load("cursor")] ++ b ++ [Prim("store8"), Load("cursor"), Push(1), Prim("add"), Store("cursor"), Load("cursor"), Prim("ensure")]
 
 def begin(k: Nat) -> Seq[Op] = [Load("heap"), Set(k), Get(k), Store("cursor")]
 
@@ -80,7 +80,7 @@ const failing: Seq[Fn] = [
 ]
 
 const memory: Seq[Fn] = [
-  function("rt_alloc", 1, [Load("heap"), Set(1), Load("heap"), Get(0), Push(7), Prim("add"), Push(-8), Prim("and"), Prim("add"), Store("heap"), Get(1)]),
+  function("rt_alloc", 1, [Load("heap"), Set(1), Load("heap"), Get(0), Push(7), Prim("add"), Push(-8), Prim("and"), Prim("add"), Store("heap"), Load("heap"), Prim("ensure"), Get(1)]),
   function("rt_copy", 3, [Push(0), Set(3), While([Get(3), Get(2), Prim("lt_s")], [Get(1), Get(3), Prim("add"), Get(0), Get(3), Prim("add"), Prim("load8"), Prim("store8")] ++ inc(3)), Push(0)]),
   function("rt_kind", 1, either([Get(0), Push(7), Prim("and"), Prim("eqz")], field(0, 0), [Push(0)])),
   function("rt_new", 3, [Get(2), Push(24), Prim("add"), Call("rt_alloc"), Set(3), Get(3), Get(0), Prim("store64"), Get(3), Push(8), Prim("add"), Get(1), Prim("store64"), Get(3)]),

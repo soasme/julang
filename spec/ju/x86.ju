@@ -30,6 +30,7 @@ def prim(p: String, os: String) -> Seq[Nat] =
     "eq" => compare(148), "ne" => compare(149), "lt_s" => compare(156), "le_s" => compare(158), "gt_s" => compare(159), "ge_s" => compare(157),
     "eqz" => [88, 72, 133, 192, 15, 148, 192, 15, 182, 192, 80],
     "drop" => [88],
+    "ensure" => [88],
     "load8" => [88, 15, 182, 0, 80],
     "store8" => [89, 88, 136, 8],
     "load64" => [88, 72, 139, 0, 80],

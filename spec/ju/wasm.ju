@@ -4,7 +4,7 @@ module ju.wasm
   verify standard
 
 use std.text.join
-use std.seq.{flat, distinct, upto, sum}
+use std.seq.{flat, distinct, upto}
 use ju.ir.{Op, Fn, Unit, globals, buffers, buffer_size}
 
 record Layout
@@ -54,7 +54,7 @@ def layout(u: Unit) -> Layout =
   let ts = distinct(flat(u.fns.map(f => texts_in(f.body))), 0, [])
   let after = ends(ts, 0, first_data)
   let start = (after + 7) / 8 * 8
-  Layout { texts: ts, offsets: placed(ts, 0, first_data, {}), buffers: boxed(buffers, 0, start, {}), pages: (start + sum(buffers.map(b => buffer_size(b)))) / 65536 + 1 }
+  Layout { texts: ts, offsets: placed(ts, 0, first_data, {}), buffers: boxed(buffers, 0, start, {}), pages: boxed(buffers, 0, start, {}).get("heap").unwrap() / 65536 + 2 }
 
 def prim(p: String, s: Nat) -> Seq[Nat] =
   match p {
@@ -65,6 +65,8 @@ def prim(p: String, s: Nat) -> Seq[Nat] =
     "load8" => [167, 49, 0, 0],
     "store8" => [33] ++ unsigned(s) ++ [167, 32] ++ unsigned(s) ++ [60, 0, 0],
     "load64" => [167, 41, 3, 0],
+    "ensure" => ([33] ++ unsigned(s) ++ [32] ++ unsigned(s) ++ [66, 16, 136, 63, 0, 173, 90] ++
+      [4, 64, 32] ++ unsigned(s) ++ [66, 16, 136, 66, 1, 124, 63, 0, 173, 125, 167, 64, 0, 26, 11]),
     "store64" => [33] ++ unsigned(s) ++ [167, 32] ++ unsigned(s) ++ [55, 3, 0],
     "write" => ([33] ++ unsigned(s + 1) ++ [33] ++ unsigned(s) ++ [65, 0, 32] ++ unsigned(s) ++ [167, 54, 2, 0] ++
       [65, 0, 32] ++ unsigned(s + 1) ++ [167, 54, 2, 4] ++ [65, 1, 65, 0, 65, 1, 65, 8, 16, 0, 26]),

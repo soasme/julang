@@ -45,6 +45,7 @@ def prim(p: String, os: String) -> Seq[Nat] =
     "eq" => compare(0), "ne" => compare(1), "lt_s" => compare(11), "le_s" => compare(13), "gt_s" => compare(12), "ge_s" => compare(10),
     "eqz" => pop(0) ++ w("F100001F", 0) ++ cset(0) ++ push(0),
     "drop" => w("9100237B", 0),
+    "ensure" => w("9100237B", 0),
     "load8" => pop(0) ++ w("39400000", 0) ++ push(0),
     "store8" => pop(1) ++ pop(0) ++ w("39000001", 0),
     "load64" => pop(0) ++ w("F9400000", 0) ++ push(0),
