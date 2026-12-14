@@ -1,0 +1,6 @@
+module m
+state volatile
+  n: Nat = 0
+record R
+  a: Nat
+  invariant below: a < n

@@ -206,7 +206,7 @@ def apart(p: Program, q: Program, cs: Seq[Call], i: Nat, sp: Map[String, Value],
 
 def apart_on(p: Program, q: Program, cs: Seq[Call], i: Nat, a: Seen, b: Seen) -> Option[Found] =
   (if a.text != b.text then Some(Found { calls: cs.slice(0, i + 1), error: "told apart" })
-  else if a.stop || b.stop then None
+  else if a.stop then None
   else apart(p, q, cs, i + 1, a.st, b.st))
 
 def last_seen(p: Program, cs: Seq[Call], st: Map[String, Value]) -> String =

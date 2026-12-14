@@ -1,0 +1,4 @@
+$ ju0 check impure_record.ju
+exit 2
+--- stderr
+error[E314] impure_record.ju: record R cannot use state n

@@ -1,0 +1,4 @@
+$ ju0 check hole_at_end.ju
+exit 2
+--- stderr
+error[E307] hole_at_end.ju: const x failed: hole ?last reached

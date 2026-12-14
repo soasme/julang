@@ -1,0 +1,4 @@
+$ ju0 check impure_type.ju
+exit 2
+--- stderr
+error[E314] impure_type.ju: type Low cannot use state n

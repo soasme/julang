@@ -1,0 +1,4 @@
+module m
+state volatile
+  n: Nat = 0
+type Low = Nat where self < n
