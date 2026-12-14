@@ -4,7 +4,7 @@ module ju.wasm
   verify standard
 
 use std.text.join
-use std.seq.{flat, distinct, upto}
+use std.seq.{flat, distinct, upto, sum}
 use ju.ir.{Op, Fn, Unit, globals, buffers, buffer_size}
 
 record Layout
@@ -40,7 +40,7 @@ def vec(items: Seq[Seq[Nat]]) -> Seq[Nat] = unsigned(items.len) ++ flat(items)
 def section(id: Nat, content: Seq[Nat]) -> Seq[Nat] = [id] ++ unsigned(content.len) ++ content
 
 def texts_in(ops: Seq[Op]) -> Seq[String] =
-  flat(ops.map(o => match o { Bytes(s) => [s], If(_, a, b) => texts_in(a) ++ texts_in(b), _ => [] }))
+  flat(ops.map(o => match o { Bytes(s) => [s], If(_, a, b) => texts_in(a) ++ texts_in(b), While(a, b) => texts_in(a) ++ texts_in(b), _ => [] }))
 
 def placed(ts: Seq[String], i: Nat, at: Nat, m: Map[String, Nat]) -> Map[String, Nat] =
   if i >= ts.len then m else placed(ts, i + 1, at + ts[i].len, m.put(ts[i], at))
@@ -54,7 +54,7 @@ def layout(u: Unit) -> Layout =
   let ts = distinct(flat(u.fns.map(f => texts_in(f.body))), 0, [])
   let after = ends(ts, 0, first_data)
   let start = (after + 7) / 8 * 8
-  Layout { texts: ts, offsets: placed(ts, 0, first_data, {}), buffers: boxed(buffers, 0, start, {}), pages: (start + 1024) / 65536 + 1 }
+  Layout { texts: ts, offsets: placed(ts, 0, first_data, {}), buffers: boxed(buffers, 0, start, {}), pages: (start + sum(buffers.map(b => buffer_size(b)))) / 65536 + 1 }
 
 def prim(p: String, s: Nat) -> Seq[Nat] =
   match p {
@@ -64,6 +64,8 @@ def prim(p: String, s: Nat) -> Seq[Nat] =
     "drop" => [26],
     "load8" => [167, 49, 0, 0],
     "store8" => [33] ++ unsigned(s) ++ [167, 32] ++ unsigned(s) ++ [60, 0, 0],
+    "load64" => [167, 41, 3, 0],
+    "store64" => [33] ++ unsigned(s) ++ [167, 32] ++ unsigned(s) ++ [55, 3, 0],
     "write" => ([33] ++ unsigned(s + 1) ++ [33] ++ unsigned(s) ++ [65, 0, 32] ++ unsigned(s) ++ [167, 54, 2, 0] ++
       [65, 0, 32] ++ unsigned(s + 1) ++ [167, 54, 2, 4] ++ [65, 1, 65, 0, 65, 1, 65, 8, 16, 0, 26]),
     "add_ovf" => ([33] ++ unsigned(s + 1) ++ [33] ++ unsigned(s) ++ [32] ++ unsigned(s) ++ [32] ++ unsigned(s + 1) ++ [124, 33] ++ unsigned(s + 2) ++
@@ -87,6 +89,7 @@ def op_code(l: Layout, names: Seq[String], s: Nat, o: Op) -> Seq[Nat] =
     Prim(p) => prim(p, s),
     Call(f) => [16] ++ unsigned(index_in(names, f) + 2),
     If(r, a, b) => [80, 4, (if r == 1 then 126 else 64)] ++ code(l, names, s, b) ++ [5] ++ code(l, names, s, a) ++ [11],
+    While(c, b) => [2, 64, 3, 64] ++ code(l, names, s, c) ++ [80, 13, 1] ++ code(l, names, s, b) ++ [12, 0, 11, 11],
     Return => [15],
     Bytes(t) => [66] ++ signed(l.offsets.get(t).unwrap()),
     Buffer(n) => [66] ++ signed(l.buffers.get(n).unwrap())

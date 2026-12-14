@@ -1,0 +1,21 @@
+module strings
+const hello: String = "hello"
+def greet(name: String) -> String = hello ++ ", " ++ name
+def size(s: String) -> Nat = s.len
+def first(a: String, b: String) -> String = if a <= b then a else b
+example strings
+  check greet("ju") == "hello, ju"
+  check size(greet("ju")) == 9 && "".len == 0
+  check first("pear", "apple") == "apple" && first("ab", "abc") == "ab"
+  check "a\"b\n".len == 4 && "b" > "a" && "a" != "b"
+example wrong
+  check greet("x") == "hello x"
+example boundary
+  check size(3) == 1
+example kind
+  check 1 < "a"
+example cat
+  check (1 ++ "a") == "a"
+def twice(n: Nat) -> Nat = 2 * n
+example quoted
+  check twice("say \"hi\"\n") == 0

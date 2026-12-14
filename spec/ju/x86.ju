@@ -32,6 +32,8 @@ def prim(p: String, os: String) -> Seq[Nat] =
     "drop" => [88],
     "load8" => [88, 15, 182, 0, 80],
     "store8" => [89, 88, 136, 8],
+    "load64" => [88, 72, 139, 0, 80],
+    "store64" => [89, 88, 72, 137, 8],
     "write" => [90, 94, 191, 1, 0, 0, 0] ++ system(os, "write"),
     "add_ovf" => binop([72, 1, 200, 15, 144, 192, 15, 182, 192]),
     "sub_ovf" => binop([72, 41, 200, 15, 144, 192, 15, 182, 192]),
@@ -50,13 +52,19 @@ def op_bytes(x: Places, at: Nat, o: Op) -> Seq[Nat] =
     Prim(p) => prim(p, x.os),
     Call(f) => [232] ++ rel(x.fns.get(f).unwrap(), at + 5) ++ [72, 129, 196] ++ le(8 * x.arity.get(f).unwrap(), 4) ++ [80],
     Return => [88, 201, 195],
-    If(_, a, b) => branch(x, at, a, b)
+    If(_, a, b) => branch(x, at, a, b),
+    While(c, b) => looped(x, at, c, b)
   }
 
 def branch(x: Places, at: Nat, a: Seq[Op], b: Seq[Op]) -> Seq[Nat] =
   let yes = ops_bytes(x, at + 10, a, 0, [])
   let no = ops_bytes(x, at + 15 + yes.len, b, 0, [])
   [88, 72, 133, 192, 15, 132] ++ le(yes.len + 5, 4) ++ yes ++ [233] ++ le(no.len, 4) ++ no
+
+def looped(x: Places, at: Nat, c: Seq[Op], b: Seq[Op]) -> Seq[Nat] =
+  let test = ops_bytes(x, at, c, 0, [])
+  let body = ops_bytes(x, at + test.len + 10, b, 0, [])
+  test ++ [88, 72, 133, 192, 15, 132] ++ le(body.len + 5, 4) ++ body ++ [233] ++ le(0 - (test.len + 10 + body.len + 5), 4)
 
 def ops_bytes(x: Places, at: Nat, ops: Seq[Op], i: Nat, acc: Seq[Nat]) -> Seq[Nat] =
   if i >= ops.len then acc else ops_bytes(x, at, ops, i + 1, acc ++ op_bytes(x, at + acc.len, ops[i]))

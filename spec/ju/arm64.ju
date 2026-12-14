@@ -47,6 +47,8 @@ def prim(p: String, os: String) -> Seq[Nat] =
     "drop" => w("9100237B", 0),
     "load8" => pop(0) ++ w("39400000", 0) ++ push(0),
     "store8" => pop(1) ++ pop(0) ++ w("39000001", 0),
+    "load64" => pop(0) ++ w("F9400000", 0) ++ push(0),
+    "store64" => pop(1) ++ pop(0) ++ w("F9000001", 0),
     "write" => pop(2) ++ pop(1) ++ mov(0, 1) ++ system(os, "write"),
     "add_ovf" => flagged("AB000000", 6),
     "sub_ovf" => flagged("EB000000", 6),
@@ -71,13 +73,19 @@ def op_bytes(x: Places, f: Fn, at: Nat, o: Op) -> Seq[Nat] =
     Prim(p) => prim(p, x.os),
     Call(g) => w("94000000", bits((x.fns.get(g).unwrap() - at) / 4, 26)) ++ push(0),
     Return => pop(0) ++ epilogue(f.locals),
-    If(_, a, b) => branch(x, f, at, a, b)
+    If(_, a, b) => branch(x, f, at, a, b),
+    While(c, b) => looped(x, f, at, c, b)
   }
 
 def branch(x: Places, f: Fn, at: Nat, a: Seq[Op], b: Seq[Op]) -> Seq[Nat] =
   let yes = ops_bytes(x, f, at + 8, a, 0, [])
   let no = ops_bytes(x, f, at + 12 + yes.len, b, 0, [])
   pop(0) ++ w("B4000000", (yes.len + 8) / 4 * 32) ++ yes ++ w("14000000", (no.len + 4) / 4) ++ no
+
+def looped(x: Places, f: Fn, at: Nat, c: Seq[Op], b: Seq[Op]) -> Seq[Nat] =
+  let test = ops_bytes(x, f, at, c, 0, [])
+  let body = ops_bytes(x, f, at + test.len + 8, b, 0, [])
+  test ++ pop(0) ++ w("B4000000", (body.len + 8) / 4 * 32) ++ body ++ w("14000000", bits(0 - (test.len + 8 + body.len) / 4, 26))
 
 def ops_bytes(x: Places, f: Fn, at: Nat, ops: Seq[Op], i: Nat, acc: Seq[Nat]) -> Seq[Nat] =
   if i >= ops.len then acc else ops_bytes(x, f, at, ops, i + 1, acc ++ op_bytes(x, f, at + acc.len, ops[i]))

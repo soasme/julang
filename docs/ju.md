@@ -7,7 +7,7 @@ The spec of ju is in [`spec/ju/`](../spec/ju), and it is written in JuLang, usin
 | File | Defines |
 | --- | --- |
 | `front.ju` | What ju can compile so far: it loads a module with ju0's front end and names the first thing it can't compile |
-| `ir.ju` | ju's intermediate form: a stack machine over 64-bit words, with structured `If`, calls and a few primitives. A module lowers to it, and ju's runtime (printing numbers, building error messages, failing an example) is written in it, so every target shares one runtime |
+| `ir.ju` | ju's intermediate form: a stack machine over 64-bit words, with structured `If` and `While`, calls and a few primitives. A module lowers to it, and ju's runtime (taking memory, building, joining and comparing strings, printing numbers, building error messages, failing an example) is written in it, so every target shares one runtime |
 | `wasm.ju` | The IR as a WebAssembly module that imports WASI's `fd_write` and `proc_exit` |
 | `x86.ju`, `arm64.ju` | The IR as machine code for each architecture. Every instruction has a fixed size, so the image is laid out once and then written. x86-64 keeps IR values on the machine stack; arm64 keeps them on a stack of its own, in `x27`, because its `sp` must stay 16-byte aligned. A program talks to its system by system calls |
 | `machine.ju`, `image.ju` | What the architectures share: an image of read-only code and texts, followed by zeroed memory for globals, buffers and arm64's value stack |
@@ -43,16 +43,17 @@ examples: 1, failed: 0
 
 ## What ju compiles so far
 
-- `def` over `Int`, `Nat` and `Bool`, with an inline body or `let`s, positional or named arguments, and recursion;
+- `def` over `Int`, `Nat`, `Bool` and `String`, with an inline body or `let`s, positional or named arguments, and recursion;
 - `const` of those types, which ju0 has already evaluated;
 - `example` with `let` and `check`, and `theorem`, which is skipped as `ju0 check` skips it;
-- integer literals, `+ - * / %` (division and remainder floor, as in ju0), comparisons, `==` and `!=`, `! && || ==>` (lazy), unary `-`, `if`.
+- integer literals, `+ - * / %` (division and remainder floor, as in ju0), comparisons, `==` and `!=`, `! && || ==>` (lazy), unary `-`, `if`;
+- string literals of ASCII characters, `++`, `len`, and comparisons, which order strings as ju0 does.
 
 Anything else is error E900, which names what ju can't compile yet, such as `record R` or `expression [1].len`.
 
 ## How the code works
 
-Every value is one 64-bit word. An `Int` n is `2n + 1`; `false` is 2 and `true` is 6. So a tag check is one instruction, and so is the test that tells a Bool from an Int. Arithmetic works on tagged words directly. For example, `a + b` is `(a - 1) + b`, and the processor's overflow flag catches a result that doesn't fit.
+Every value is one 64-bit word. An `Int` n is `2n + 1`; `false` is 2 and `true` is 6; anything else is the address of an object on the heap, whose low three bits are 0. So a tag check is one instruction, and so is the test that tells a Bool from an Int. An object starts with its kind and its length; a string's bytes follow. The heap is 256 MiB of zeroed memory, and the runtime takes from it in order and never gives back: a program that `ju0 check` runs is short-lived. Arithmetic works on tagged words directly. For example, `a + b` is `(a - 1) + b`, and the processor's overflow flag catches a result that doesn't fit.
 
 Every target runs the same IR, so it computes the same way. ju0's checks are compiled in, because they are part of what a program means. A value of the wrong kind is E402. Division by zero is E403. A parameter or result outside `Nat` or `Bool` is E410, with the value. Calls that nest deeper than 10000 are E421. In the IR, a failure records its error and returns, and every call returns at once when a failure is recorded, up to the example, which prints `FAIL` and lets the next one run. Returning works on every target; WebAssembly has no other way to unwind the stack.
 
@@ -61,5 +62,6 @@ A def is an IR function. Its caller pushes the arguments, and the def keeps them
 ## Gaps
 
 - `Int` is unbounded in JuLang but 62 bits in ju so far. A result outside that range is error E900 where ju0 would go on. Compiling big integers is the next step.
-- Strings, collections, records, enums, `match`, lambdas, methods, state and actions don't compile yet, and neither do modules that `use` others.
+- Strings outside ASCII don't compile yet: JuLang has no way yet to get a character's code point, which ju needs to encode one as UTF-8.
+- Collections, records, enums, `match`, lambdas, methods other than `len`, state and actions don't compile yet, and neither do modules that `use` others.
 - No Windows target yet.

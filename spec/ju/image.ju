@@ -3,7 +3,7 @@ module ju.image
   edition 2027
   verify standard
 
-use std.seq.{flat, distinct}
+use std.seq.{flat, distinct, sum}
 use ju.ir.{Fn, Unit, globals, buffers, buffer_size}
 use ju.wasm.{bytes_of, texts_in, placed, ends, boxed}
 use ju.machine.{Places, Image, page, stack_size, round_up}
@@ -25,15 +25,10 @@ def arities(fs: Seq[Fn], i: Nat, m: Map[String, Nat]) -> Map[String, Nat] =
 def slots(names: Seq[String], i: Nat, at: Nat, m: Map[String, Nat]) -> Map[String, Nat] =
   if i >= names.len then m else slots(names, i + 1, at + 8, m.put(names[i], at))
 
-def total(xs: Seq[Nat]) -> Nat =
-  (if xs.len == 0 then 0
-  else if xs.len == 1 then xs[0]
-  else total(xs.slice(0, xs.len / 2)) + total(xs.slice(xs.len / 2, xs.len)))
-
 def places(os: String, u: Unit, fns: Map[String, Nat], ts: Seq[String], text_at: Nat) -> Places =
   let global_at = round_up(ends(ts, 0, text_at), page)
   let buffer_at = global_at + 8 * globals.len
-  let stack_at = round_up(buffer_at + total(buffers.map(b => buffer_size(b))), 16)
+  let stack_at = round_up(buffer_at + sum(buffers.map(b => buffer_size(b))), 16)
   Places {
     fns,
     arity: arities(u.fns, 0, {}),
@@ -51,12 +46,11 @@ def image(arch: String, os: String, u: Unit, at: Nat) -> Image =
   let start = start_code(arch, rough, 0, u.entry).len
   let sizes = u.fns.map(f => fn_code(arch, rough, 0, f).len)
   let fns = offsets(sizes, names, 0, at + start, {})
-  let code_end = at + start + total(sizes)
+  let code_end = at + start + sum(sizes)
   let x = places(os, u, fns, ts, code_end)
   let code = start_code(arch, x, at, u.entry) ++ flat(u.fns.map(f => fn_code(arch, x, fns.get(f.name).unwrap(), f)))
   let memory_at = x.globals.get(globals[0]).unwrap()
   Image { bytes: code ++ flat(ts.map(t => bytes_of(t))), memory_at, memory: x.stack - memory_at }
 
 example sizes_add_up
-  check total([]) == 0 && total([1, 2, 3]) == 6
   check offsets([2, 3], ["a", "b"], 0, 10, {}).get("b") == Some(12)

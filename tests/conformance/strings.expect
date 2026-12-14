@@ -1,0 +1,10 @@
+$ ju0 check strings.ju
+exit 1
+--- stdout
+ok   strings
+FAIL wrong: check failed: greet("x") == "hello x"
+FAIL boundary: error[E410] value 3 is not a String
+FAIL kind: error[E402] wrong kind of value for <
+FAIL cat: error[E402] wrong kind of value for ++
+FAIL quoted: error[E410] value "say \"hi\"\n" is not a Nat
+examples: 6, failed: 5

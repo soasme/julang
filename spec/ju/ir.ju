@@ -11,7 +11,7 @@ use ju.front.{word, lets, numbered, def_params, ordered, overflow_text}
 
 enum Op {
   Push(Int), Get(Nat), Set(Nat), Load(String), Store(String),
-  Prim(String), Call(String), If(Nat, Seq[Op], Seq[Op]), Return,
+  Prim(String), Call(String), If(Nat, Seq[Op], Seq[Op]), While(Seq[Op], Seq[Op]), Return,
   Bytes(String), Buffer(String)
 }
 
@@ -36,11 +36,13 @@ record Built
   next: Nat
   lx: Lx
 
-const globals: Seq[String] = ["failed", "code", "code_len", "text", "text_len", "depth", "cursor", "failures"]
+const globals: Seq[String] = ["failed", "code", "code_len", "text", "text_len", "depth", "cursor", "failures", "heap"]
 
-const buffers: Seq[String] = ["byte", "msg"]
+const buffers: Seq[String] = ["byte", "heap"]
 
-def buffer_size(n: String) -> Nat = if n == "msg" then 512 else 8
+def buffer_size(n: String) -> Nat = if n == "heap" then 268435456 else 8
+
+const string_kind: Nat = 1
 
 const temps: Nat = 4
 
@@ -64,6 +66,12 @@ def overflow(test: Seq[Op]) -> Seq[Op] = guard(test, fail("E900", overflow_text)
 
 def as_bool(cmp: String) -> Seq[Op] = [Prim(cmp), Push(4), Prim("mul"), Push(2), Prim("add")]
 
+def fallible(f: String) -> Seq[Op] = [Call(f), Load("failed"), If(0, [Push(0), Return], [])]
+
+def string_of(s: String) -> Seq[Op] = text(s) ++ [Call("rt_str")]
+
+def value(v: Value) -> Seq[Op] = match v { VStr(s) => string_of(s), _ => [Push(word(v))] }
+
 def comparison(op: String) -> String =
   match op { "==" => "eq", "!=" => "ne", "<" => "lt_s", "<=" => "le_s", ">" => "gt_s", _ => "ge_s" }
 
@@ -76,13 +84,24 @@ def divided(t: Nat, op: String) -> Seq[Op] =
     (if op == "/" then overflow([Get(t + 2), Get(t + 2), Prim("add_ovf")]) ++ [Get(t + 2), Get(t + 2), Prim("add"), Push(1), Prim("or")]
     else [Get(t + 3), Get(t + 3), Prim("add"), Push(1), Prim("or")]))
 
+def equal(t: Nat) -> Seq[Op] =
+  [Get(t), Get(t + 1), Prim("eq"), If(1, [Push(6)], [Get(t), Get(t + 1), Prim("or"), Push(7), Prim("and"), If(1, [Push(2)], [Get(t), Get(t + 1), Call("rt_equal")])])]
+
+def ordering(t: Nat, op: String) -> Seq[Op] =
+  [Get(t), Get(t + 1), Prim("and"), Push(1), Prim("and"),
+    If(1, [Get(t), Get(t + 1)] ++ as_bool(comparison(op)),
+      guard([Get(t), Call("rt_is_str"), Get(t + 1), Call("rt_is_str"), Prim("and"), Prim("eqz")], kind_error(op)) ++
+        [Get(t), Get(t + 1), Call("rt_compare"), Push(0)] ++ as_bool(comparison(op)))]
+
 def binary(t: Nat, op: String) -> Seq[Op] =
-  (if op == "==" || op == "!=" then [Get(t), Get(t + 1)] ++ as_bool(comparison(op))
+  (if op == "==" then equal(t)
+  else if op == "!=" then equal(t) ++ [Push(4), Prim("xor")]
+  else if op == "++" then [Get(t), Get(t + 1)] ++ fallible("rt_concat")
   else if op == "+" then expect_ints(t, op) ++ overflow([Get(t), Push(1), Prim("sub"), Get(t + 1), Prim("add_ovf")]) ++ [Get(t), Push(1), Prim("sub"), Get(t + 1), Prim("add")]
   else if op == "-" then expect_ints(t, op) ++ overflow([Get(t), Get(t + 1), Prim("sub_ovf")]) ++ [Get(t), Get(t + 1), Prim("sub"), Push(1), Prim("or")]
   else if op == "*" then expect_ints(t, op) ++ overflow([Get(t), Push(1), Prim("shr_s"), Get(t + 1), Push(1), Prim("sub"), Prim("mul_ovf")]) ++ [Get(t), Push(1), Prim("shr_s"), Get(t + 1), Push(1), Prim("sub"), Prim("mul"), Push(1), Prim("or")]
   else if op == "/" || op == "%" then expect_ints(t, op) ++ divided(t, op)
-  else expect_ints(t, op) ++ [Get(t), Get(t + 1)] ++ as_bool(comparison(op)))
+  else ordering(t, op))
 
 def logic(lx: Lx, op: String, a: Expr, b: Expr) -> Seq[Op] =
   (expr(lx, a) ++ [Set(lx.t)] ++ expect_bool(lx.t, op) ++ [Get(lx.t), Push((if op == "||" then 6 else 2)), Prim("eq")] ++
@@ -98,8 +117,11 @@ def expr(lx: Lx, e: Expr) -> Seq[Op] =
   match e {
     EInt(n) => [Push(2 * n + 1)],
     EBool(b) => [Push((if b then 6 else 2))],
+    EStr(s) => string_of(s),
+    EField(x, "len") => expr(lx, x) ++ fallible("rt_len"),
+    ECall(EField(x, "len"), _) => expr(lx, x) ++ fallible("rt_len"),
     EParen(x) => expr(lx, x),
-    EVar(n) => (if n in lx.slots then [Get(lx.slots.get(n).unwrap())] else [Push(word(lx.consts.get(n).unwrap()))]),
+    EVar(n) => (if n in lx.slots then [Get(lx.slots.get(n).unwrap())] else value(lx.consts.get(n).unwrap())),
     EUnary(op, x) => (expr(lx, x) ++ [Set(lx.t)] ++
       (if op == "-" then expect_int(lx.t, op) ++ overflow([Push(2), Get(lx.t), Prim("sub_ovf")]) ++ [Push(2), Get(lx.t), Prim("sub")]
       else expect_bool(lx.t, op) ++ [Get(lx.t), Push(4), Prim("xor")])),
@@ -114,6 +136,7 @@ def boundary(i: Nat, t: TypeRef) -> Seq[Op] =
   guard((match t.name {
     "Int" => [Get(i), Push(1), Prim("and"), Prim("eqz")],
     "Nat" => [Get(i), Push(1), Prim("and"), Prim("eqz"), Get(i), Push(0), Prim("lt_s"), Prim("or")],
+    "String" => [Get(i), Call("rt_is_str"), Prim("eqz")],
     _ => [Get(i), Push(3), Prim("and"), Push(2), Prim("ne")]
   }), [Get(i)] ++ text(t.name) ++ [Call("rt_fail_value"), Return])
 
@@ -162,28 +185,94 @@ def main_fn(p: Program) -> Fn =
     name: "main",
     params: 0,
     locals: temps,
-    body: flat(holes.map(h => out(h))) ++ flat(upto(0, p.checks.len).map(k => run_check(k, p.checks[k]))) ++
+    body: [Buffer("heap"), Store("heap")] ++ flat(holes.map(h => out(h))) ++ flat(upto(0, p.checks.len).map(k => run_check(k, p.checks[k]))) ++
       out("examples: " ++ nat_text(p.checks.filter(c => is_example(c)).len) ++ ", failed: ") ++ [Load("failures"), Call("rt_nat"), Prim("drop")] ++ out("\n") ++
       [Load("failures"), Push(0), Prim("ne")]
   }
 
-def put(s: String) -> Seq[Op] = text(s) ++ [Push(0), Call("rt_put"), Prim("drop")]
+def put(s: String) -> Seq[Op] = text(s) ++ [Call("rt_put"), Prim("drop")]
+
+def bump(g: String) -> Seq[Op] = [Load(g), Push(1), Prim("add"), Store(g)]
+
+def put_byte(b: Seq[Op]) -> Seq[Op] = [Load("cursor")] ++ b ++ [Prim("store8")] ++ bump("cursor")
+
+def inc(i: Nat) -> Seq[Op] = [Get(i), Push(1), Prim("add"), Set(i)]
+
+def field(i: Nat, k: Nat) -> Seq[Op] = [Get(i), Push(k), Prim("add"), Prim("load64")]
+
+def byte_at(i: Nat, k: Nat) -> Seq[Op] = [Get(i), Push(16), Prim("add"), Get(k), Prim("add"), Prim("load8")]
+
+def either(a: Seq[Op], b: Seq[Op], c: Seq[Op]) -> Seq[Op] = a ++ [If(1, b, c)]
 
 const runtime: Seq[Fn] = [
   Fn { name: "rt_out", params: 2, locals: 2, body: [Get(0), Get(1), Prim("write"), Push(0)] },
   Fn { name: "rt_fail", params: 4, locals: 4, body: [Get(0), Store("code"), Get(1), Store("code_len"), Get(2), Store("text"), Get(3), Store("text_len"), Push(1), Store("failed"), Push(0)] },
   Fn { name: "rt_nat", params: 1, locals: 1, body: [Get(0), Push(10), Prim("ge_s"), If(0, [Get(0), Push(10), Prim("div_s"), Call("rt_nat"), Prim("drop")], []), Buffer("byte"), Get(0), Push(10), Prim("rem_s"), Push(48), Prim("add"), Prim("store8"), Buffer("byte"), Push(1), Call("rt_out")] },
-  Fn { name: "rt_put", params: 3, locals: 3, body: [Get(2), Get(1), Prim("lt_s"), If(1, [Load("cursor"), Get(0), Get(2), Prim("add"), Prim("load8"), Prim("store8"), Load("cursor"), Push(1), Prim("add"), Store("cursor"), Get(0), Get(1), Get(2), Push(1), Prim("add"), Call("rt_put")], [Push(0)])] },
-  Fn { name: "rt_put_nat", params: 1, locals: 1, body: [Get(0), Push(10), Prim("ge_s"), If(0, [Get(0), Push(10), Prim("div_s"), Call("rt_put_nat"), Prim("drop")], []), Load("cursor"), Get(0), Push(10), Prim("rem_s"), Push(48), Prim("add"), Prim("store8"), Load("cursor"), Push(1), Prim("add"), Store("cursor"), Push(0)] },
+  Fn { name: "rt_alloc", params: 1, locals: 2, body: [Load("heap"), Set(1), Load("heap"), Get(0), Push(7), Prim("add"), Push(-8), Prim("and"), Prim("add"), Store("heap"), Get(1)] },
+  Fn {
+    name: "rt_copy",
+    params: 3,
+    locals: 4,
+    body: [Push(0), Set(3), While([Get(3), Get(2), Prim("lt_s")], [Get(1), Get(3), Prim("add"), Get(0), Get(3), Prim("add"), Prim("load8"), Prim("store8")] ++ inc(3)), Push(0)]
+  },
+  Fn {
+    name: "rt_str",
+    params: 2,
+    locals: 3,
+    body: ([Get(1), Push(16), Prim("add"), Call("rt_alloc"), Set(2), Get(2), Push(string_kind), Prim("store64"), Get(2), Push(8), Prim("add"), Get(1), Prim("store64")] ++
+      [Get(0), Get(2), Push(16), Prim("add"), Get(1), Call("rt_copy"), Prim("drop"), Get(2)])
+  },
+  Fn { name: "rt_is_str", params: 1, locals: 1, body: either([Get(0), Push(7), Prim("and"), Prim("eqz")], field(0, 0) ++ [Push(string_kind), Prim("eq")], [Push(0)]) },
+  Fn {
+    name: "rt_concat",
+    params: 2,
+    locals: 5,
+    body: (guard([Get(0), Call("rt_is_str"), Get(1), Call("rt_is_str"), Prim("and"), Prim("eqz")], kind_error("++")) ++
+      field(0, 8) ++ [Set(2)] ++ field(1, 8) ++ [Set(3)] ++
+      [Get(2), Get(3), Prim("add"), Push(16), Prim("add"), Call("rt_alloc"), Set(4), Get(4), Push(string_kind), Prim("store64"), Get(4), Push(8), Prim("add"), Get(2), Get(3), Prim("add"), Prim("store64")] ++
+      [Get(0), Push(16), Prim("add"), Get(4), Push(16), Prim("add"), Get(2), Call("rt_copy"), Prim("drop")] ++
+      [Get(1), Push(16), Prim("add"), Get(4), Push(16), Prim("add"), Get(2), Prim("add"), Get(3), Call("rt_copy"), Prim("drop"), Get(4)])
+  },
+  Fn {
+    name: "rt_compare",
+    params: 2,
+    locals: 5,
+    body: (field(0, 8) ++ [Set(2)] ++ field(1, 8) ++ [Set(3), Push(0), Set(4)] ++
+      [While([Get(4), Get(2), Prim("lt_s"), Get(4), Get(3), Prim("lt_s"), Prim("and")] ++ byte_at(0, 4) ++ byte_at(1, 4) ++ [Prim("eq"), Prim("and")], inc(4))] ++
+      either([Get(4), Get(2), Prim("lt_s"), Get(4), Get(3), Prim("lt_s"), Prim("and")],
+        either(byte_at(0, 4) ++ byte_at(1, 4) ++ [Prim("lt_s")], [Push(-1)], [Push(1)]),
+        either([Get(2), Get(3), Prim("lt_s")], [Push(-1)], either([Get(2), Get(3), Prim("eq")], [Push(0)], [Push(1)]))))
+  },
+  Fn {
+    name: "rt_equal",
+    params: 2,
+    locals: 2,
+    body: either([Get(0), Call("rt_is_str"), Get(1), Call("rt_is_str"), Prim("and")], either([Get(0), Get(1), Call("rt_compare"), Prim("eqz")], [Push(6)], [Push(2)]), [Push(2)])
+  },
+  Fn { name: "rt_len", params: 1, locals: 1, body: guard([Get(0), Call("rt_is_str"), Prim("eqz")], fail("E418", "no method len")) ++ field(0, 8) ++ [Push(2), Prim("mul"), Push(1), Prim("add")] },
+  Fn { name: "rt_put", params: 2, locals: 3, body: [Push(0), Set(2), While([Get(2), Get(1), Prim("lt_s")], put_byte([Get(0), Get(2), Prim("add"), Prim("load8")]) ++ inc(2)), Push(0)] },
+  Fn { name: "rt_put_nat", params: 1, locals: 1, body: [Get(0), Push(10), Prim("ge_s"), If(0, [Get(0), Push(10), Prim("div_s"), Call("rt_put_nat"), Prim("drop")], [])] ++ put_byte([Get(0), Push(10), Prim("rem_s"), Push(48), Prim("add")]) ++ [Push(0)] },
+  Fn {
+    name: "rt_put_quoted",
+    params: 1,
+    locals: 3,
+    body: (put_byte([Push(34)]) ++
+      [Push(0), Set(1), While([Get(1)] ++ field(0, 8) ++ [Prim("lt_s")], byte_at(0, 1) ++ [Set(2),
+        Get(2), Push(34), Prim("eq"), Get(2), Push(92), Prim("eq"), Prim("or"), If(0, put_byte([Push(92)]) ++ put_byte([Get(2)]),
+          [Get(2), Push(10), Prim("eq"), If(0, put_byte([Push(92)]) ++ put_byte([Push(110)]),
+            [Get(2), Push(9), Prim("eq"), If(0, put_byte([Push(92)]) ++ put_byte([Push(116)]), put_byte([Get(2)]))])])] ++ inc(1))] ++
+      put_byte([Push(34)]) ++ [Push(0)])
+  },
   Fn {
     name: "rt_fail_value",
     params: 3,
-    locals: 4,
-    body: [Buffer("msg"), Store("cursor")] ++ put("value ") ++
-      [Get(0), Push(1), Prim("and"), If(0, [Get(0), Push(1), Prim("shr_s"), Set(3), Get(3), Push(0), Prim("lt_s"), If(0, put("-") ++ [Push(0), Get(3), Prim("sub"), Set(3)], []), Get(3), Call("rt_put_nat"), Prim("drop")],
-        [Get(0), Push(6), Prim("eq"), If(0, put("true"), put("false"))])] ++
-      put(" is not a ") ++ [Get(1), Get(2), Push(0), Call("rt_put"), Prim("drop")] ++
-      text("E410") ++ [Buffer("msg"), Load("cursor"), Buffer("msg"), Prim("sub"), Call("rt_fail")]
+    locals: 5,
+    body: [Load("heap"), Set(3), Get(3), Store("cursor")] ++ put("value ") ++
+      [Get(0), Push(1), Prim("and"), If(0, [Get(0), Push(1), Prim("shr_s"), Set(4), Get(4), Push(0), Prim("lt_s"), If(0, put("-") ++ [Push(0), Get(4), Prim("sub"), Set(4)], []), Get(4), Call("rt_put_nat"), Prim("drop")],
+        [Get(0), Push(3), Prim("and"), Push(2), Prim("eq"), If(0, [Get(0), Push(6), Prim("eq"), If(0, put("true"), put("false"))], [Get(0), Call("rt_put_quoted"), Prim("drop")])])] ++
+      put(" is not a ") ++ [Get(1), Get(2), Call("rt_put"), Prim("drop")] ++
+      [Load("cursor"), Push(7), Prim("add"), Push(-8), Prim("and"), Store("heap")] ++
+      text("E410") ++ [Get(3), Load("cursor"), Get(3), Prim("sub"), Call("rt_fail")]
   }
 ]
 

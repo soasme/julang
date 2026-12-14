@@ -13,7 +13,11 @@ record Cx
   consts: Map[String, Value]
   defs: Map[String, Seq[Param]]
 
-const word_types: Seq[String] = ["Int", "Nat", "Bool"]
+const value_types: Seq[String] = ["Int", "Nat", "Bool", "String"]
+
+const ascii: String = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\n\t"
+
+def is_ascii(s: String) -> Bool = s.chars.all(c => ascii.chars.contains(c))
 
 const arithmetic: Seq[String] = ["+", "-", "*", "/", "%"]
 
@@ -29,7 +33,7 @@ def fits(t: Int) -> Bool = t >= 0 - 9223372036854775808 && t < 92233720368547758
 
 def word(v: Value) -> Int = match v { VInt(n) => 2 * n + 1, VBool(b) => (if b then 6 else 2), _ => 0 }
 
-def is_word(v: Value) -> Bool = match v { VInt(n) => fits(2 * n + 1), VBool(_) => true, _ => false }
+def is_value(v: Value) -> Bool = match v { VInt(n) => fits(2 * n + 1), VBool(_) => true, VStr(s) => is_ascii(s), _ => false }
 
 def ordered(ps: Seq[Param], args: Seq[Arg]) -> Seq[Expr] =
   if args.all(a => a.name == None) then args.map(a => a.value) else ps.map(p => args.filter(a => a.name == Some(p.name))[0].value)
@@ -38,16 +42,19 @@ def lets(ss: Seq[Stmt]) -> Nat = ss.filter(s => match s { SLet(_, _) => true, _ 
 
 def numbered(xs: Seq[String], i: Nat, m: Map[String, Nat]) -> Map[String, Nat] = if i >= xs.len then m else numbered(xs, i + 1, m.put(xs[i], i))
 
-def type_ok(t: TypeRef) -> Bool = word_types.contains(t.name) && t.args.len == 0
+def type_ok(t: TypeRef) -> Bool = value_types.contains(t.name) && t.args.len == 0
 
 def expr_gap(cx: Cx, e: Expr) -> Option[String] =
   match e {
     EInt(n) => (if fits(2 * n + 1) then None else Some("integer " ++ nat_text(n))),
     EBool(_) => None,
+    EStr(s) => (if is_ascii(s) then None else Some("a string with characters outside ASCII")),
+    EField(x, "len") => expr_gap(cx, x),
+    ECall(EField(x, "len"), args) => (if args.len == 0 then expr_gap(cx, x) else Some("the arguments to len")),
     EParen(x) => expr_gap(cx, x),
-    EVar(n) => (if n in cx.slots || (n in cx.consts && is_word(cx.consts.get(n).unwrap())) then None else Some("name " ++ n)),
+    EVar(n) => (if n in cx.slots || (n in cx.consts && is_value(cx.consts.get(n).unwrap())) then None else Some("name " ++ n)),
     EUnary(op, x) => (if op == "-" || op == "!" then expr_gap(cx, x) else Some("operator " ++ op)),
-    EBinary(op, a, b) => (if logical.contains(op) || arithmetic.contains(op) || ordering.contains(op) || op == "==" || op == "!=" then first_gap([expr_gap(cx, a), expr_gap(cx, b)]) else Some("operator " ++ op)),
+    EBinary(op, a, b) => (if logical.contains(op) || arithmetic.contains(op) || ordering.contains(op) || op == "==" || op == "!=" || op == "++" then first_gap([expr_gap(cx, a), expr_gap(cx, b)]) else Some("operator " ++ op)),
     EIf(c, t, f) => first_gap([expr_gap(cx, c), expr_gap(cx, t), expr_gap(cx, f)]),
     ECall(EVar(f), args) => (if !(f in cx.defs) then Some("a call to " ++ f)
       else if !arity_ok(cx.defs.get(f).unwrap(), args) then Some("the arguments to " ++ f)
@@ -70,12 +77,12 @@ def stmts_gap(cx: Cx, ss: Seq[Stmt]) -> Option[String] =
 
 def item_gap(cx: Cx, i: Item) -> Option[String] =
   match i {
-    IDef(n, tps, ps, ret, b) => (if tps.len > 0 || !ps.all(p => type_ok(p.ty)) || !type_ok(ret) then Some("def " ++ n ++ " over types other than Int, Nat and Bool")
+    IDef(n, tps, ps, ret, b) => (if tps.len > 0 || !ps.all(p => type_ok(p.ty)) || !type_ok(ret) then Some("def " ++ n ++ " over types other than Int, Nat, Bool and String")
       else match b {
         Inline(e) => expr_gap(Cx { ..cx, slots: numbered(ps.map(p => p.name), 0, {}) }, e),
         Block(ss, e) => (if ps.len + lets(ss) > most_slots then Some("def " ++ n ++ " with so many lets") else stmts_gap(Cx { ..cx, slots: numbered(ps.map(p => p.name), 0, {}) }, ss ++ [SCheck(e)]))
       }),
-    IConst(n, _, _) => (if is_word(cx.consts.get(n).unwrap()) then None else Some("const " ++ n ++ " of a type other than Int, Nat and Bool")),
+    IConst(n, _, _) => (if is_value(cx.consts.get(n).unwrap()) then None else Some("const " ++ n ++ " of a type other than Int, Nat, Bool and String")),
     IExample(n, ss) => (if lets(ss) > most_slots then Some("example " ++ n ++ " with so many lets") else stmts_gap(cx, ss)),
     ITheorem(_, _) => None,
     _ => Some(item_label(i))
@@ -112,7 +119,7 @@ def problem(src: Source) -> String = match loaded(src) { Err(msg) => msg, Ok(_) 
 
 example loading_says_what_ju_cannot_compile_yet
   check problem(Source { path: "m.ju", text: "module m\nrecord R\n  a: Int\n" }) == "error[E900] m.ju: ju can't compile record R yet\n"
-  check problem(Source { path: "m.ju", text: "module m\ndef f(s: String) -> Int = 1\n" }) == "error[E900] m.ju: ju can't compile def f over types other than Int, Nat and Bool yet\n"
-  check problem(Source { path: "m.ju", text: "module m\nexample e\n  check [1].len == 1\n" }) == "error[E900] m.ju: ju can't compile expression [1].len yet\n"
+  check problem(Source { path: "m.ju", text: "module m\ndef f(s: Seq[Int]) -> Int = 1\n" }) == "error[E900] m.ju: ju can't compile def f over types other than Int, Nat, Bool and String yet\n"
+  check problem(Source { path: "m.ju", text: "module m\nexample e\n  check [1].len == 1\n" }) == "error[E900] m.ju: ju can't compile expression [1] yet\n"
   check problem(Source { path: "m.ju", text: "module m\nconst k: Int = 1 / 0\n" }) == "error[E307] m.ju: const k failed: division by zero\n"
   check loaded(Source { path: "m.ju", text: "module m\ndef f(x: Int) -> Int = x + 1\nexample e\n  check f(1) == 2\n" }).ok != None
