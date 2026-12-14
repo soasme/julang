@@ -9,9 +9,9 @@ The spec of ju0 is in [`spec/ju0/`](../spec/ju0). It is written in JuLang, and i
 | `lexer.ju` | Characters to tokens, including the layout tokens `TNewline`, `TIndent` and `TDedent`, and the comment ban |
 | `syntax.ju` | The syntax tree, the canonical token form of every tree (`emit`), well-formedness, and a parser with theorems that it inverts `emit` |
 | `eval.ju` | Values and their total order, loading and static checks, type boundaries and refinements, evaluation, action steps, built-in methods, examples, error messages |
-| `explore.ju` | Sampling theorems for a counterexample, and searching random traces of actions and queries for a failing call, then shrinking the trace |
-| `cli.ju` | What `check`, `run` and `explore` print for a list of source files, exact output formats, exit codes, and the end-to-end acceptance examples |
-| `main.ju` | The command line: `ju0 check`, `ju0 run` and `ju0 explore`, each on `<file>...`, reading the files, and usage errors |
+| `explore.ju` | Sampling theorems for a counterexample; searching random traces of actions and queries for a failing call, or for one that tells two specs apart, then shrinking the trace; and changing each boundary to see whether an example notices |
+| `cli.ju` | What `check`, `run`, `explore`, `boundaries` and `diff` print for a list of source files, exact output formats, exit codes, and the end-to-end acceptance examples |
+| `main.ju` | The command line: `ju0 check`, `ju0 run`, `ju0 explore` and `ju0 boundaries`, each on `<file>...`, and `ju0 diff <old> <new> <file>...`; reading the files, and usage errors |
 
 ## What ju0 runs
 
@@ -91,6 +91,18 @@ boundaries: 3, unpinned: 2
 ```
 
 Each unpinned boundary is a question for the author: an example at the boundary answers it. Some flips change nothing, such as `a < b` in `if a < b then a else b`, and no example can pin them. The ju0 spec's own boundaries are pinned except for a handful of that kind.
+
+`ju0 diff old.ju new.ju` shows a change to a spec as changed behaviour. The two first modules share the files that follow. It runs the old spec's examples on the new spec and lists each one whose outcome changes. Then it searches for the shortest trace whose calls give something else in the new spec, the way `ju0 boundaries` does. It exits with 1 when it finds a change:
+
+```
+$ ju0 diff tests/conformance/counter.ju tests/conformance/counter_doubled.ju
+changed example counts_up: ok
+  now: FAIL check failed: inc(by: 3) == 3
+changed trace:
+  inc(by: 1) gave 1, now gives 2
+```
+
+A reviewer who doesn't read the spec's formulas can still review the change from this.
 
 ## The cache
 

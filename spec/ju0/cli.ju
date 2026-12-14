@@ -6,7 +6,7 @@ module ju0.cli
 use ju0.lexer.{Pos, LexError, LexErrorKind, lex, join, join_sep, nat_text}
 use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text}
 use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, load, eval, run_check, show, error_message, error_text}
-use ju0.explore.{Traced, Tried, Boundary, Told, explore, tried, call_text, boundaries}
+use ju0.explore.{Traced, Tried, Boundary, Told, explore, tried, told, call_text, boundaries}
 
 record CliOutput
   exit_code: Nat
@@ -144,11 +144,10 @@ def explore_sources(ss: Seq[Source]) -> CliOutput =
 
 def boundary_lines(b: Boundary) -> String = if b.pinned then "" else "unpinned in " ++ b.item ++ ": " ++ b.was ++ "\n  could be: " ++ b.now ++ "\n" ++ told_lines(b.told)
 
-def told_lines(t: Option[Told]) -> String =
-  match t {
-    Some(x) => join(x.calls.slice(0, x.calls.len - 1).map(c => "  " ++ call_text(c) ++ "\n")) ++ "  " ++ call_text(x.calls[x.calls.len - 1]) ++ " gives " ++ x.was ++ ", could give " ++ x.now ++ "\n",
-    None => ""
-  }
+def told_lines(t: Option[Told]) -> String = match t { Some(x) => told_text(x, " gives ", ", could give "), None => "" }
+
+def told_text(t: Told, was: String, now: String) -> String =
+  join(t.calls.slice(0, t.calls.len - 1).map(c => "  " ++ call_text(c) ++ "\n")) ++ "  " ++ call_text(t.calls[t.calls.len - 1]) ++ was ++ t.was ++ now ++ t.now ++ "\n"
 
 def boundaries_report(bs: Seq[Boundary]) -> CliOutput =
   let unpinned = bs.filter(b => !b.pinned).len
@@ -156,6 +155,30 @@ def boundaries_report(bs: Seq[Boundary]) -> CliOutput =
     exit_code: (if unpinned == 0 then 0 else 1),
     stdout: join(bs.map(b => boundary_lines(b))) ++ "boundaries: " ++ nat_text(bs.len) ++ ", unpinned: " ++ nat_text(unpinned) ++ "\n",
     stderr: ""
+  }
+
+def outcome_text(o: Outcome) -> String = match o { Passed => "ok", Failed(msg) => "FAIL " ++ msg, Skipped => "skip" }
+
+def changed_lines(old: Program, new: Program, c: Check) -> String =
+  let was = run_check(old, c)
+  let now = run_check(new, c)
+  if was.outcome == now.outcome then "" else "changed example " ++ was.name ++ ": " ++ outcome_text(was.outcome) ++ "\n  now: " ++ outcome_text(now.outcome) ++ "\n"
+
+def diff_report(old: Program, new: Program) -> CliOutput =
+  let examples = join(old.checks.filter(c => is_example(c)).map(c => changed_lines(old, new, c)))
+  let trace = (match told(old, new, 1) {
+    Some(t) => "changed trace:\n" ++ told_text(t, " gave ", ", now gives "),
+    None => ""
+  })
+  CliOutput { exit_code: (if examples ++ trace == "" then 0 else 1), stdout: (if examples ++ trace == "" then "no change found\n" else examples ++ trace), stderr: "" }
+
+def diff_sources(ss: Seq[Source]) -> CliOutput =
+  match load_sources([ss[0]] ++ ss.slice(2, ss.len)) {
+    Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
+    Ok(old) => (match load_sources(ss.slice(1, ss.len)) {
+      Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
+      Ok(new) => diff_report(old, new)
+    })
   }
 
 def boundaries_sources(ss: Seq[Source]) -> CliOutput =
@@ -333,6 +356,17 @@ example boundaries_show_a_trace_that_tells_them_apart
     "  inc() gives 2, could give 3",
     "boundaries: 2, unpinned: 2"
   ])
+
+const one_src: String = "module m\nstate volatile\n  n: Nat = 0\naction inc() -> Nat\n  otherwise =>\n    n' = n + 1\n    n'\nexample one\n  check inc() == 1\n"
+
+example diff_shows_changed_behaviour
+  let two = Source { path: "b.ju", text: "module m\nstate volatile\n  n: Nat = 0\naction inc() -> Nat\n  otherwise =>\n    n' = n + 2\n    n'\n" }
+  check diff_sources([Source { path: "a.ju", text: one_src }, two]) == CliOutput {
+    exit_code: 1,
+    stdout: "changed example one: ok\n  now: FAIL check failed: inc() == 1\nchanged trace:\n  inc() gave 1, now gives 2\n",
+    stderr: ""
+  }
+  check diff_sources([Source { path: "a.ju", text: one_src }, Source { path: "a.ju", text: one_src }]) == CliOutput { exit_code: 0, stdout: "no change found\n", stderr: "" }
 
 example exploring_names_what_never_ran
   check explore_sources(one("m.ju", "module m\ntype Code = String where self.len == 7\nstate volatile\n  n: Nat = 0\naction put(c: Code) -> Nat\n  otherwise =>\n    n' = n + 1\n    n'\nquery get() -> Nat\n  otherwise => n\n")).stdout == "never called: put\ntheorems: 0, failed: 0\ntraces: 100, failed: 0\n"

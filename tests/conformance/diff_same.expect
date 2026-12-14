@@ -1,0 +1,4 @@
+$ ju0 diff counter.ju counter.ju
+exit 0
+--- stdout
+no change found

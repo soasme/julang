@@ -155,11 +155,14 @@ def op_of(p: Program, n: String) -> OpInfo = p.ops.get(n).unwrap()
 def unscoped(x: EvalError) -> EvalError = match x { HoleReached(n, _) => HoleReached(n, []), _ => x }
 
 def see(p: Program, c: Call, st: Map[String, Value]) -> Seen =
-  match bind_params(p, c.op, op_of(p, c.op).params, Args { values: c.args.map(a => a.value), names: [], named: false, st }) {
-    Err(x) => Seen { st, text: error_message(x), stop: false },
-    Ok(env) => (match run_op(p, c.op, op_of(p, c.op), env, st) {
-      Ok(o) => Seen { st: o.st, text: show(o.value), stop: false },
-      Err(x) => Seen { st, text: error_message(unscoped(x)), stop: true }
+  match p.ops.get(c.op) {
+    None => Seen { st, text: error_message(NameError(c.op)), stop: true },
+    Some(op) => (match bind_params(p, c.op, op.params, Args { values: c.args.map(a => a.value), names: [], named: false, st }) {
+      Err(x) => Seen { st, text: error_message(x), stop: false },
+      Ok(env) => (match run_op(p, c.op, op, env, st) {
+        Ok(o) => Seen { st: o.st, text: show(o.value), stop: false },
+        Err(x) => Seen { st, text: error_message(unscoped(x)), stop: true }
+      })
     })
   }
 

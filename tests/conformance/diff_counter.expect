@@ -1,0 +1,5 @@
+$ ju0 diff counter.ju counter_capped.ju
+exit 1
+--- stdout
+changed trace:
+  inc(by: 10) gave 10, now gives 0

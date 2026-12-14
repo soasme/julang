@@ -1,7 +1,7 @@
 """Differential test: the entry against the spec.
 
 Mutates the conformance programs and generates session lines, runs the entry on each case with
-check, explore, boundaries or run, and asks the spec, run by the entry itself, whether it gives the same
+check, explore, boundaries, diff (a program against its mutation) or run, and asks the spec, run by the entry itself, whether it gives the same
 output: for each case, one session line such as `check_sources(...) == CliOutput { ... }` is
 evaluated in spec/ju0/cli.ju. The two agree only if both the entry and its run of the spec are
 right, or both wrong in the same way.
@@ -72,15 +72,19 @@ def main():
     cases = []
     with tempfile.TemporaryDirectory() as tmp:
         for _ in range(count):
-            mode = rng.choice(["check", "explore", "boundaries", "run"])
-            src = rng.choice(texts)
+            mode = rng.choice(["check", "explore", "boundaries", "diff", "run"])
+            old = src = rng.choice(texts)
             if mode != "run" and rng.random() < 0.7:
                 src = mutate(rng, src)
             pathlib.Path(tmp, "case.ju").write_bytes(src.encode())
+            pathlib.Path(tmp, "old.ju").write_bytes(old.encode())
             if mode == "run":
                 lines = session(rng)
                 code, out, err = run([ju0, "run", "case.ju"], tmp, lines)
                 call = f"run_session(one(\"case.ju\", {quote(src)}), {quote(lines)})"
+            elif mode == "diff":
+                code, out, err = run([ju0, "diff", "old.ju", "case.ju"], tmp)
+                call = f"diff_sources(one(\"old.ju\", {quote(old)}) ++ one(\"case.ju\", {quote(src)}))"
             else:
                 code, out, err = run([ju0, mode, "case.ju"], tmp)
                 call = f"{mode}_sources(one(\"case.ju\", {quote(src)}))"

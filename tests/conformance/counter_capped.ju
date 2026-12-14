@@ -1,0 +1,25 @@
+module counter
+
+state volatile
+  n: Nat = 0
+
+action inc(by: Nat) -> Nat
+  when n + by >= 10 => n
+  otherwise =>
+    n' = n + by
+    n'
+
+query get() -> Nat
+  otherwise => n
+
+invariant small: n <= 10
+
+example counts_up
+  check inc(by: 3) == 3
+  check inc(by: 4) == 7
+  check get() == 7
+
+example stops_at_ten
+  repeat 3
+    let r = inc(by: 4)
+  check get() == 8
