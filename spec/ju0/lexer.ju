@@ -268,3 +268,9 @@ example brackets_must_balance
 
 example strings_must_close
   check lex("x = \"abc") == Err(LexError { kind: UnterminatedString, pos: Pos { line: 1, column: 5 } })
+
+theorem integers_lex_back:
+  forall n: Nat: lex(nat_text(n)).unwrap()[0].kind == TInt(n)
+
+theorem strings_lex_back:
+  forall s: String: lex(quote(s)).unwrap()[0].kind == TStr(s)

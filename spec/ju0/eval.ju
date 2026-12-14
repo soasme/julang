@@ -1377,3 +1377,12 @@ example recursion_is_bounded
   let near = Program { ..p, depth: max_depth - 3 }
   check shown_in(near, "down(2)") == "0"
   check shown_in(near, "down(3)") == "error[E421] calls to down nest deeper than 10000"
+
+theorem division_agrees_with_the_meta_language:
+  forall x: Int, y: Int: y == 0 || shown(int_text(x) ++ " / (" ++ int_text(y) ++ ")") == int_text(x / y)
+
+theorem remainder_agrees_with_the_meta_language:
+  forall x: Int, y: Int: y == 0 || shown(int_text(x) ++ " % (" ++ int_text(y) ++ ")") == int_text(x % y)
+
+theorem the_order_is_antisymmetric:
+  forall xs: Seq[Int], ys: Seq[Int]: compare(VSeq(xs.map(x => VInt(x))), VSeq(ys.map(y => VInt(y)))) == -compare(VSeq(ys.map(y => VInt(y))), VSeq(xs.map(x => VInt(x))))

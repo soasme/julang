@@ -45,7 +45,7 @@ def gate(ju0, tmp):
             return False
     py = sys.executable
     return (ok([py, ROOT / "scripts/conformance.py", ju0, ROOT / "tests/conformance"])
-            and all(ok([ju0, "check", *[SPEC / f for f in fs]]) for fs in SELF)
+            and all(ok([ju0, mode, *[SPEC / f for f in fs]]) for fs in SELF for mode in ["check", "explore"])
             and ok([py, ROOT / "scripts/differential.py", ju0, "300", "0"]))
 
 
