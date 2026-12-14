@@ -1,0 +1,7 @@
+$ ju0 check deep.ju
+exit 1
+--- stdout
+ok   the_limit_is_reachable
+FAIL one_more_is_too_deep: error[E421] calls to down nest deeper than 10000
+FAIL endless_recursion_stops: error[E421] calls to down nest deeper than 10000
+examples: 3, failed: 2

@@ -1,0 +1,12 @@
+module deep
+
+def down(n: Int) -> Int = if n == 0 then 0 else down(n - 1)
+
+example the_limit_is_reachable
+  check down(9999) == 0
+
+example one_more_is_too_deep
+  check down(10000) == 0
+
+example endless_recursion_stops
+  check down(-1) == 0

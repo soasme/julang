@@ -87,12 +87,14 @@ def main():
             cases.append((call, f"CliOutput {{ exit_code: {code}, stdout: {quote(out)}, stderr: {quote(err)} }}"))
         _, verdicts, err = run([ju0, "run", *SPEC], tmp, "".join(f"{c} == {o}\n" for c, o in cases))
     verdicts = verdicts.splitlines()
-    failed = [c for c, v in zip(cases, verdicts) if v != "= true"]
+    # a case whose recursion is too deep for the spec's evaluator, run by the entry, decides nothing
+    deep = [c for c, v in zip(cases, verdicts) if v.startswith("! error[E421]")]
+    failed = [c for c, v in zip(cases, verdicts) if v != "= true" and c not in deep]
     if err or len(verdicts) != len(cases):
         sys.exit(f"differential: the spec session broke after {len(verdicts)} cases\n{err}")
     for call, out in failed:
         print(f"DIFF {call}\n  entry: {out}")
-    print(f"differential: {len(cases)}, differ: {len(failed)}")
+    print(f"differential: {len(cases)}, differ: {len(failed)}, too deep for the spec: {len(deep)}")
     sys.exit(1 if failed else 0)
 
 

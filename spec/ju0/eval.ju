@@ -3,7 +3,7 @@ module ju0.eval
   edition 2027
   verify standard
 
-use ju0.lexer.{join, join_sep, int_text, quote, lex}
+use ju0.lexer.{join, join_sep, int_text, nat_text, quote, lex}
 use ju0.syntax.{TypeRef, Pattern, Expr, Arg, FieldInit, MatchArm, Stmt, Body, Arm, Param, FieldDecl, NamedExpr, Variant, StateVar, OpKind, Item, Module, Line, emit_expr, render_tokens, strip_prime, parse, parse_line}
 
 enum Value {
@@ -36,7 +36,7 @@ enum EvalError {
   UnwrapNone, UnwrapErr(Value), NoArmMatched(String), NoMatch(Value),
   BoundaryFailed(String, Value), RefinementFailed(String, Value), InvariantViolated(String),
   FieldError(String), ArityError(String), ContextError(String), UnassignedPrime(String),
-  FunctionValue, NoMethod(String), Declarative(String), Quantifier(String)
+  FunctionValue, NoMethod(String), Declarative(String), Quantifier(String), TooDeep(String)
 }
 
 enum StaticError {
@@ -81,6 +81,7 @@ record Program
   decls: Set[String]
   imports: Map[String, String]
   deps: Map[String, Program]
+  depth: Nat
 
 record Out
   value: Value
@@ -403,7 +404,7 @@ def add_items(p: Program, items: Seq[Item], i: Nat) -> Program =
   if i >= items.len then p else add_items(add_item(p, items[i]), items, i + 1)
 
 def skeleton(m: Module) -> Program =
-  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {} }, m.items, 0)
+  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {}, depth: 0 }, m.items, 0)
 
 record ImportName
   name: String
@@ -829,13 +830,18 @@ def eval_call(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Valu
     })
   }
 
+const max_depth: Nat = 10000
+
+def nested(p: Program, n: String) -> Result[Program, EvalError] =
+  if p.depth >= max_depth then Err(TooDeep(n)) else Ok(Program { ..p, depth: p.depth + 1 })
+
 def call_named(p: Program, cx: Ctx, env: Map[String, Value], n: String, a: Args) -> Result[Out, EvalError] =
   (if n in env then apply_value(p, env.get(n).unwrap(), n, a)
-  else if n in p.defs then call_def(p, n, p.defs.get(n).unwrap(), a)
+  else if n in p.defs then (match nested(p, n) { Ok(q) => call_def(q, n, p.defs.get(n).unwrap(), a), Err(x) => Err(x) })
   else if n in p.decls then Err(Declarative(n))
-  else if n in p.ops then call_op(p, cx, n, p.ops.get(n).unwrap(), a)
+  else if n in p.ops then (match nested(p, n) { Ok(q) => call_op(q, cx, n, p.ops.get(n).unwrap(), a), Err(x) => Err(x) })
   else if n in p.ctors then (if a.named then Err(ArityError(n)) else with_state(construct(p, n, p.ctors.get(n).unwrap(), a.values), a.st))
-  else if n in p.imports then call_named(dep_for(p, n), cx, {}, n, a)
+  else if n in p.imports then call_named(Program { ..dep_for(p, n), depth: p.depth }, cx, {}, n, a)
   else Err(NameError(n)))
 
 def apply_value(p: Program, v: Value, what: String, a: Args) -> Result[Out, EvalError] =
@@ -1267,7 +1273,7 @@ def error_code(e: EvalError) -> String =
     NoMatch(_) => "E409", BoundaryFailed(_, _) => "E410", RefinementFailed(_, _) => "E411",
     InvariantViolated(_) => "E412", FieldError(_) => "E413", ArityError(_) => "E414",
     ContextError(_) => "E415", UnassignedPrime(_) => "E416", FunctionValue => "E417", NoMethod(_) => "E418",
-    Declarative(_) => "E419", Quantifier(_) => "E420"
+    Declarative(_) => "E419", Quantifier(_) => "E420", TooDeep(_) => "E421"
   }
 
 def error_text(e: EvalError) -> String =
@@ -1291,16 +1297,19 @@ def error_text(e: EvalError) -> String =
     FunctionValue => "functions cannot be stored or compared",
     NoMethod(m) => "no method " ++ m,
     Declarative(n) => n ++ " is declarative; ju0 cannot run it",
-    Quantifier(q) => "ju0 cannot evaluate " ++ q
+    Quantifier(q) => "ju0 cannot evaluate " ++ q,
+    TooDeep(n) => "calls to " ++ n ++ " nest deeper than " ++ nat_text(max_depth)
   }
 
 def error_message(e: EvalError) -> String = "error[" ++ error_code(e) ++ "] " ++ error_text(e)
 
 const bare: Program = load([parse(lex("module m\n").unwrap()).unwrap()]).unwrap()
 
-def shown(src: String) -> String =
+def shown(src: String) -> String = shown_in(bare, src)
+
+def shown_in(p: Program, src: String) -> String =
   match parse_line(lex(src ++ "\n").unwrap()).unwrap() {
-    LExpr(e) => (match eval(bare, Pure, {}, {}, e) { Ok(o) => show(o.value), Err(x) => error_message(x) }),
+    LExpr(e) => (match eval(p, Pure, {}, {}, e) { Ok(o) => show(o.value), Err(x) => error_message(x) }),
     LLet(_, _) => "a let is not an expression"
   }
 
@@ -1331,3 +1340,9 @@ example failures_have_codes
 
 example results_know_their_side
   check shown("Err(1).is_err && !Ok(1).is_err && Ok(1).is_ok && !Err(1).is_ok") == "true"
+
+example recursion_is_bounded
+  let p = load([parse(lex("module m\ndef down(n: Int) -> Int = if n == 0 then 0 else down(n - 1)\n").unwrap()).unwrap()]).unwrap()
+  let near = Program { ..p, depth: max_depth - 3 }
+  check shown_in(near, "down(2)") == "0"
+  check shown_in(near, "down(3)") == "error[E421] calls to down nest deeper than 10000"
