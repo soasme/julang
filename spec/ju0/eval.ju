@@ -1467,7 +1467,7 @@ example a_small_program_checks_every_part
   check [shown_in(tour, "sum(B(2, 3))"), shown_in(tour, "{}.put(1, 2).map_values(v => v + 1)")] == ["5", "{1: 3}"]
   check tour.checks.map(c => run_check(tour, c)) == [CheckResult { name: "twice", outcome: Passed }]
 
-const clock_src: String = "module m\nuses clock: Clock\nstate volatile\n  stamps: Seq[Int] = []\naction stamp() -> Int\n  let now = clock.now()\n  otherwise =>\n    stamps' = stamps ++ [now]\n    now\nexample time_moves\n  check stamp() == 0\n  advance 5\n  check stamp() == 5 && stamps == [0, 5]\nexample backwards\n  advance -1\nexample twice\n  advance 2\n  advance 3\n  check stamp() == 5\n"
+const clock_src: String = "module m\nuses clock: Clock\nstate volatile\n  stamps: Seq[Int] = []\naction stamp() -> Int\n  let now = clock.now()\n  otherwise =>\n    stamps' = stamps ++ [now]\n    now\nexample time_moves\n  check stamp() == 0\n  advance 5\n  check stamp() == 5 && stamps == [0, 5]\nexample backwards\n  advance -1\nexample twice\n  advance 2\n  advance 0\n  advance 3\n  check stamp() == 5\n"
 
 def load_error(src: String) -> Option[StaticError] = match load([parse(lex(src).unwrap()).unwrap()]) { Err(e) => Some(e.error), Ok(_) => None }
 

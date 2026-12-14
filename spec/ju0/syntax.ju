@@ -999,7 +999,7 @@ example well_formedness_sits_on_its_boundaries
   check wf_item(IRecord("R", [], [FieldDecl { name: "a", ty: int_type }], [])) && wf_item(IEnum("E", [], [Variant { name: "A", payload: [] }]))
   check wf_item(IState(Volatile, [StateVar { name: "n", ty: int_type, init: EInt(0) }])) && wf_item(IExample("e", [SCheck(EBool(true))]))
   check wf_item(IUse(["a"], ["b"])) && wf_header(Header { path: ["m"], owner_names: [], edition_year: None, verify_level: None })
-  check is_prefix([TEnd], [TEnd])
+  check is_prefix([TEnd], [TEnd]) && wf_item(IUses([Param { name: "clock", ty: TypeRef { name: "Clock", args: [] } }]))
 
 example holes_stand_for_expressions
   check items_of("module m\ndef f(x: Int) -> Int = ?later\n") == [IDef("f", [], [Param { name: "x", ty: int_type }], int_type, Inline(EHole("later")))]
