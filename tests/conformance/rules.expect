@@ -9,4 +9,8 @@ ok   updates_take_if
 FAIL slicing_past_a_start_names_the_end: error[E405] index out of range: 1
 FAIL maps_hold_no_functions: error[E417] functions cannot be stored or compared
 FAIL records_keep_their_names: error[E410] value Point { x: 0, y: 0 } is not a Size
-examples: 8, failed: 3
+ok   bare_names_guard
+FAIL refinements_take_if: error[E411] value 12 violates the refinement of Small
+FAIL failed_checks_render_literals: check failed: [1].map(x => x + 1) == [true]
+ok   numbers_group_digits
+examples: 12, failed: 5

@@ -1,0 +1,3 @@
+module m
+
+const k: Nat = [1].map(x' => 1).len

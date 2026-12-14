@@ -1,0 +1,4 @@
+$ ju0 check eof_number.ju
+exit 0
+--- stdout
+examples: 0, failed: 0

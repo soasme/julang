@@ -1,0 +1,11 @@
+$ ju0 check boundaries.ju
+exit 1
+--- stdout
+ok   options_cross_boundaries
+FAIL a_wrong_option_is_refused: error[E410] value -1 is not a Nat
+ok   results_cross_boundaries
+FAIL a_wrong_result_is_refused: error[E410] value -2 is not a Nat
+FAIL enums_keep_their_type: error[E410] value Dot is not a Color
+FAIL long_collections_are_checked_per_type: error[E410] value -1 is not a Nat
+ok   results_know_their_side
+examples: 7, failed: 4

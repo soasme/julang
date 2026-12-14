@@ -1,0 +1,3 @@
+module m
+
+const ten: Nat = 1_0

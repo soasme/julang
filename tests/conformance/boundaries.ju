@@ -1,0 +1,38 @@
+module boundaries
+
+enum Color { Red, Green }
+
+enum Shape { Dot, Line(Nat) }
+
+def shade(c: Color) -> Nat = match c { Red => 1, Green => 2 }
+
+def first(o: Option[Nat]) -> Nat = o.get_or(0)
+
+def settled(r: Result[Nat, String]) -> Nat = match r { Ok(n) => n, Err(_) => 0 }
+
+def total(xs: Seq[Nat]) -> Nat = xs.len
+
+def widen(xs: Seq[Int]) -> Nat = total(xs)
+
+const longs: Seq[Int] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, -1]
+
+example options_cross_boundaries
+  check first(Some(3)) == 3 && first(None) == 0
+
+example a_wrong_option_is_refused
+  check first(Some(-1)) == 0
+
+example results_cross_boundaries
+  check settled(Ok(2)) == 2 && settled(Err("no")) == 0
+
+example a_wrong_result_is_refused
+  check settled(Ok(-2)) == 0
+
+example enums_keep_their_type
+  check shade(Dot) == 1
+
+example long_collections_are_checked_per_type
+  check widen(longs) == 17
+
+example results_know_their_side
+  check !Ok(1).is_err && Err(1).is_err

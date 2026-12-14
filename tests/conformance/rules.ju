@@ -1,6 +1,20 @@
 module rules
   owners ju_core
 
+type Small = Int where if self < 10 then true else false
+
+state volatile
+  ready: Bool = true
+  n: Nat = 0
+
+action bump() -> Nat
+  when ready =>
+    n' = n + 1
+    n'
+  otherwise => n
+
+def small(x: Small) -> Small = x
+
 record Point
   x: Nat
   y: Nat
@@ -37,3 +51,16 @@ example maps_hold_no_functions
 
 example records_keep_their_names
   check width(s: origin) == 0
+
+example bare_names_guard
+  check bump() == 1
+
+example refinements_take_if
+  check small(3) == 3
+  check small(12) == 12
+
+example failed_checks_render_literals
+  check [1].map(x => x + 1) == [true]
+
+example numbers_group_digits
+  check 1_000 + 1_0 == 1010
