@@ -93,7 +93,7 @@ record Module
   header: Header
   items: Seq[Item]
 
-enum Line { LLet(String, Expr), LExpr(Expr), LAdvance(Expr) }
+enum Line { LLet(String, Expr), LExpr(Expr), LAdvance(Expr), LReach(Expr) }
 
 record SyntaxError
   pos: Pos
@@ -221,7 +221,7 @@ def emit_header(h: Header) -> Seq[TokenKind] =
 def emit(m: Module) -> Seq[TokenKind] = emit_header(m.header) ++ concat(m.items.map(i => emit_item(i))) ++ [TEnd]
 
 def emit_line(l: Line) -> Seq[TokenKind] =
-  (match l { LLet(n, e) => [kw("let"), TIdent(n), sym("=")] ++ emit_expr(e), LExpr(e) => emit_expr(e), LAdvance(e) => [kw("advance")] ++ emit_expr(e) }) ++ [TNewline, TEnd]
+  (match l { LLet(n, e) => [kw("let"), TIdent(n), sym("=")] ++ emit_expr(e), LExpr(e) => emit_expr(e), LAdvance(e) => [kw("advance")] ++ emit_expr(e), LReach(e) => [kw("reach")] ++ emit_expr(e) }) ++ [TNewline, TEnd]
 
 def valid_word(n: String) -> Bool = n.len > 0 && n.chars.all(c => is_alpha(c) || is_digit(c))
 
@@ -353,7 +353,7 @@ def wf_header(h: Header) -> Bool =
 def well_formed(m: Module) -> Bool = wf_header(m.header) && m.items.all(i => wf_item(i))
 
 def well_formed_line(l: Line) -> Bool =
-  match l { LLet(n, e) => lower(n) && wf_expr(e), LExpr(e) => wf_expr(e), LAdvance(e) => wf_expr(e) }
+  match l { LLet(n, e) => lower(n) && wf_expr(e), LExpr(e) => wf_expr(e), LAdvance(e) => wf_expr(e), LReach(e) => wf_expr(e) }
 
 def is_prefix(a: Seq[TokenKind], b: Seq[TokenKind]) -> Bool = a.len <= b.len && b.slice(0, a.len) == a
 
@@ -428,11 +428,15 @@ def parse(ts: Seq[Token]) -> Result[Module, SyntaxError] =
 def parse_line(ts: Seq[Token]) -> Result[Line, SyntaxError] =
   let c = Cursor { at: 0, ok: true }
   let binds = peek(ts, c) == kw("let")
-  let waits = peek(ts, c) == kw("advance")
+  let word = [kw("advance"), kw("reach")].contains(peek(ts, c))
   let n = p_lower(ts, forward(c, 1))
-  let e = p_expr(ts, if binds then expect(ts, n.next, sym("=")) else if waits then forward(c, 1) else c, true)
+  let e = p_expr(ts, if binds then expect(ts, n.next, sym("=")) else if word then forward(c, 1) else c, true)
   let end = expect(ts, expect(ts, e.next, TNewline), TEnd)
-  (if !end.ok then Err(error_at(ts, end.at)) else if binds then Ok(LLet(n.value, e.value)) else if waits then Ok(LAdvance(e.value)) else Ok(LExpr(e.value)))
+  (if !end.ok then Err(error_at(ts, end.at))
+  else if binds then Ok(LLet(n.value, e.value))
+  else if peek(ts, c) == kw("advance") then Ok(LAdvance(e.value))
+  else if word then Ok(LReach(e.value))
+  else Ok(LExpr(e.value)))
 
 def p_header(ts: Seq[Token], c: Cursor) -> Parsed[Header] =
   let path = p_path(ts, expect(ts, c, kw("module")), [])

@@ -1,0 +1,12 @@
+$ ju0 run counter.ju < reach.in
+exit 0
+--- stdout
+= 4
+reached
+  inc(by: 5)
+  inc(by: 1)
+reached
+! found no trace of up to 10 calls that reaches it
+! error[E402] wrong kind of value for reach
+! error[E401] unknown name m
+= 4

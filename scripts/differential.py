@@ -55,7 +55,7 @@ def value(rng, depth):
 
 
 def session(rng):
-    words = ["inc(by: 1)", "get()", "let t = get()", "t", "inc()", "reset()", "nope", "1 +", "let x = 1 / 0", "advance 1", "tick()"]
+    words = ["inc(by: 1)", "get()", "let t = get()", "t", "inc()", "reset()", "nope", "1 +", "let x = 1 / 0", "advance 1", "tick()", "reach n == 3", "reach n", "reach 1 == 1"]
     return "".join((value(rng, rng.randint(0, 3)) if rng.random() < 0.7 else rng.choice(words)) + "\n"
                    for _ in range(rng.randint(1, 6)))
 

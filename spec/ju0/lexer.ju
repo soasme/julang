@@ -28,7 +28,7 @@ record LexError
 const keywords: Set[String] = {
   "action", "advance", "check", "const", "def", "durable", "edition", "else", "ensures",
   "enum", "example", "exists", "false", "forall", "if", "in", "invariant",
-  "let", "match", "module", "otherwise", "owners", "property", "query", "record",
+  "let", "match", "module", "otherwise", "owners", "property", "query", "reach", "record",
   "repeat", "state", "step", "then", "theorem", "true", "type", "use", "uses", "verify",
   "volatile", "when", "where"
 }

@@ -1,0 +1,11 @@
+$ ju0 run cart.ju < cart_reach.in
+exit 0
+--- stdout
+reached
+  add(item: "", qty: 10)
+  add(item: "", qty: 10)
+  add(item: "", qty: 10)
+! found no trace of up to 10 calls that reaches it
+= 1
+reached
+  add(item: "", qty: 0)

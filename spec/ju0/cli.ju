@@ -5,8 +5,8 @@ module ju0.cli
 
 use ju0.lexer.{Pos, LexError, LexErrorKind, lex, join, join_sep, nat_text}
 use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text, fmt}
-use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, load, eval, advanced, run_check, show, error_message, error_text, distinct, flat}
-use ju0.explore.{Traced, Tried, Boundary, Told, explore, tried, told, call_text, boundaries}
+use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, EvalError, load, eval, advanced, run_check, show, error_message, error_text, distinct, flat}
+use ju0.explore.{Traced, Tried, Boundary, Told, Found, explore, tried, told, call_text, boundaries, reaching, steps}
 
 record CliOutput
   exit_code: Nat
@@ -236,6 +236,7 @@ def session_line(p: Program, env: Map[String, Value], st: Map[String, Value], l:
         Ok(o) => "= " ++ show(o.value) ++ "\n" ++ session(p, env, o.st, rest),
         Err(err) => "! " ++ error_message(err) ++ "\n" ++ session(p, env, st, rest)
       }),
+      Ok(LReach(x)) => reach_text(reaching(p, st, x)) ++ session(p, env, st, rest),
       Ok(LAdvance(x)) => (match eval(p, Stepping, env, st, x) {
         Ok(o) => (match advanced(p, o.st, o.value) {
           Ok(st2) => session(p, env, st2, rest),
@@ -245,6 +246,13 @@ def session_line(p: Program, env: Map[String, Value], st: Map[String, Value], l:
       })
     })
   })
+
+def reach_text(r: Result[Option[Found], EvalError]) -> String =
+  match r {
+    Err(err) => "! " ++ error_message(err) ++ "\n",
+    Ok(None) => "! found no trace of up to " ++ nat_text(steps) ++ " calls that reaches it\n",
+    Ok(Some(f)) => (if f.error == "" then "reached" else "! " ++ f.error) ++ "\n" ++ join(f.calls.map(c => "  " ++ call_text(c) ++ "\n"))
+  }
 
 def run_session(ss: Seq[Source], input: String) -> CliOutput =
   match load_sources(ss) {
@@ -556,6 +564,18 @@ example sessions_keep_state
     stdout: "= 2\nx = 2\n= 3\n= 2\n= {1: \"x\"}\n! error[E401] unknown name foo\n",
     stderr: ""
   }
+
+example sessions_ask_what_can_be_reached
+  check run_session(one("counter.ju", counter_src), "inc(by: 4)\nreach n == 10\nreach n == 4\nreach n == 11\nreach n\nget()\n").stdout == lines([
+    "= 4",
+    "reached",
+    "  inc(by: 5)",
+    "  inc(by: 1)",
+    "reached",
+    "! found no trace of up to 10 calls that reaches it",
+    "! error[E402] wrong kind of value for reach",
+    "= 4"
+  ])
 
 example sessions_advance_the_clock
   check run_session(one("t.ju", "module m\nuses clock: Clock\nquery now() -> Int\n  otherwise => clock.now()\n"), "now()\nadvance 5\nnow()\nadvance -1\nadvance\n").stdout == "= 0\n= 5\n! error[E410] value -1 is not a Nat\n! error[E200] 1:8 unexpected newline\n"

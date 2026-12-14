@@ -95,6 +95,18 @@ n = 4
 ! error[E411] value 11 violates the refinement of Qty
 ```
 
+A line can also ask a question. `reach` and a condition on the state finds the calls that get there:
+
+```
+$ printf 'reach total() == 30\n' | ju0 run cart.ju
+reached
+  add(item: "", qty: 10)
+  add(item: "", qty: 10)
+  add(item: "", qty: 10)
+```
+
+The answer is the shortest trace ju0 found, and the session's state doesn't change. When ju0 finds no trace, it says so. That often shows a constraint nobody intended.
+
 ## Looking for bugs no example covers
 
 `ju0 explore` tests each theorem on drawn values, then runs random traces of the actions and queries, looking for a broken invariant or a failing call.

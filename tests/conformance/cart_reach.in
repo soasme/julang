@@ -1,0 +1,4 @@
+reach total() == 30
+reach lines.len == 3 && total() == 0
+add(item: "tea", qty: 2)
+reach lines.len == 2
