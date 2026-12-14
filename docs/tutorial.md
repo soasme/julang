@@ -70,6 +70,20 @@ examples: 1, failed: 0
 
 ju0 has no prover, so `check` skips the theorem.
 
+## Leaving a decision for later
+
+A `?name` hole stands for an expression you haven't decided yet. Write the guard as `when ?full => lines.len`, and the spec still loads and runs:
+
+```
+$ ju0 check cart.ju
+hole ?full in action add
+skip counts_add_up
+FAIL adding_counts: error[E423] hole ?full reached with item = "tea", qty = 2, lines = []
+examples: 1, failed: 1
+```
+
+When a run reaches the hole, ju0 stops and shows the values in scope, so you decide what should happen in a real situation: here, whether a cart with no lines is full.
+
 ## Driving it by hand
 
 `ju0 run` reads one line at a time: an expression, an action call, or a `let`.

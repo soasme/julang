@@ -1,0 +1,7 @@
+$ ju0 check cart_hole.ju
+exit 1
+--- stdout
+hole ?full in action add
+skip counts_add_up
+FAIL adding_counts: error[E423] hole ?full reached with item = "tea", qty = 2, lines = []
+examples: 1, failed: 1
