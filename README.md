@@ -42,7 +42,15 @@ examples: 2, failed: 0
 $ ju0 explore tests/conformance/counter.ju
 theorems: 0, failed: 0
 traces: 100, failed: 0
+$ ju0 boundaries tests/conformance/counter.ju
+unpinned in action inc: when n + by > 10 => n
+  could be: when n + by >= 10 => n
+unpinned: invariant small: n <= 10
+  could be: invariant small: n < 10
+boundaries: 2, unpinned: 2
 ```
+
+`check` runs the examples, `explore` searches random traces for a broken invariant, and `boundaries` lists the comparisons no example decides.
 
 [Writing a spec](docs/tutorial.md) walks through a small spec, from data to finding a bug no example covers.
 
