@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+
+* `ju0 diff` classifies a change. It searches for a breaking trace, where a call that gave a value now gives something else, and a refining one, where a call that failed now gives a value. A change that only refines exits 0; with both kinds, the change is incomparable
+* A `ju0 run` session can ask `reach goal`: ju0 searches from the session's state for the shortest trace of action calls that makes `goal` true, drawing the goal's own literals too, and prints it under `reached`. The session's state doesn't change
+* `ju0 fmt file.ju` prints a spec in its canonical layout, and breaks a line wider than 100 characters at its widest brackets
+* Rendered sets and `use` lists hug their braces, as in `{1, 2}` and `use a.{x, Y}`
+* The differential test also compares `ju0 fmt` and sessions that ask `reach`
+
 ## 0.7.0
 
 * Specs can use a clock: `uses clock: Clock` declares it, actions and queries read it with `clock.now()`, and examples move it with `advance n`. Defs, types and record invariants can't read it, as with state. `advance` in a module without a clock is error E424
