@@ -3,31 +3,9 @@ module ju.x86
   edition 2027
   verify standard
 
-use std.seq.{flat, distinct, upto}
-use ju.ir.{Op, Fn, Unit, globals, buffers, buffer_size}
-use ju.wasm.{bytes_of, texts_in, placed, ends, boxed}
-
-record Places
-  fns: Map[String, Nat]
-  arity: Map[String, Nat]
-  texts: Map[String, Nat]
-  globals: Map[String, Nat]
-  buffers: Map[String, Nat]
-
-record Image
-  code: Seq[Nat]
-  data: Seq[Nat]
-  memory: Nat
-
-const base: Nat = 4194304
-
-const page: Nat = 4096
-
-def power2(k: Nat) -> Int = if k == 0 then 1 else 2 * power2(k - 1)
-
-def le(n: Int, k: Nat) -> Seq[Nat] =
-  let u = n % power2(8 * k)
-  upto(0, k).map(i => (u / power2(8 * i)) % 256)
+use std.seq.{flat, upto}
+use ju.ir.{Op, Fn}
+use ju.machine.{Places, le}
 
 def rel(target: Nat, after: Nat) -> Seq[Nat] = le(target - after, 4)
 
@@ -79,43 +57,14 @@ def branch(x: Places, at: Nat, a: Seq[Op], b: Seq[Op]) -> Seq[Nat] =
 def ops_bytes(x: Places, at: Nat, ops: Seq[Op], i: Nat, acc: Seq[Nat]) -> Seq[Nat] =
   if i >= ops.len then acc else ops_bytes(x, at, ops, i + 1, acc ++ op_bytes(x, at + acc.len, ops[i]))
 
-def fn_bytes(x: Places, f: Fn) -> Seq[Nat] =
-  let at = x.fns.get(f.name).unwrap()
+def x86_fn(x: Places, at: Nat, f: Fn) -> Seq[Nat] =
   let entry = ([85, 72, 137, 229, 72, 129, 236] ++ le(8 * f.locals, 4) ++
     flat(upto(0, f.params).map(i => [255, 181] ++ le(16 + 8 * (f.params - 1 - i), 4) ++ [143, 133] ++ frame(i))))
   entry ++ ops_bytes(x, at + entry.len, f.body, 0, []) ++ [88, 201, 195]
 
-def start_bytes(x: Places, entry: String) -> Seq[Nat] =
-  [232] ++ rel(x.fns.get(entry).unwrap(), base + page + 5) ++ [72, 137, 199, 184, 60, 0, 0, 0, 15, 5]
+def x86_start(x: Places, at: Nat, entry: String) -> Seq[Nat] =
+  [232] ++ rel(x.fns.get(entry).unwrap(), at + 5) ++ [72, 137, 199, 184, 60, 0, 0, 0, 15, 5]
 
-def offsets(sizes: Seq[Nat], names: Seq[String], i: Nat, at: Nat, m: Map[String, Nat]) -> Map[String, Nat] =
-  if i >= names.len then m else offsets(sizes, names, i + 1, at + sizes[i], m.put(names[i], at))
-
-def code_of(x: Places, u: Unit) -> Seq[Nat] = start_bytes(x, u.entry) ++ flat(u.fns.map(f => fn_bytes(x, f)))
-
-def image(u: Unit) -> Image =
-  let names = u.fns.map(f => f.name)
-  let ts = distinct(flat(u.fns.map(f => texts_in(f.body))), 0, [])
-  let blank = Places { fns: offsets(names.map(n => 0), names, 0, 0, {}), arity: arities(u.fns, 0, {}), texts: {}, globals: {}, buffers: {} }
-  let rough = Places { ..blank, texts: placed(ts, 0, 0, {}), globals: slots(globals, 0, 0, {}), buffers: boxed(buffers, 0, 0, {}) }
-  let sizes = u.fns.map(f => fn_bytes(rough, f).len)
-  let fns = offsets(sizes, names, 0, base + page + 15, {})
-  let code_end = base + page + 15 + total(sizes, 0)
-  let data = (code_end + page - 1) / page * page
-  let text_end = ends(ts, 0, data)
-  let global_at = (text_end + 7) / 8 * 8
-  let x = Places { fns, arity: blank.arity, texts: placed(ts, 0, data, {}), globals: slots(globals, 0, global_at, {}), buffers: boxed(buffers, 0, global_at + 8 * globals.len, {}) }
-  Image { code: code_of(x, u), data: flat(ts.map(t => bytes_of(t))), memory: global_at + 8 * globals.len + 520 - data }
-
-def arities(fs: Seq[Fn], i: Nat, m: Map[String, Nat]) -> Map[String, Nat] =
-  if i >= fs.len then m else arities(fs, i + 1, m.put(fs[i].name, fs[i].params))
-
-def slots(names: Seq[String], i: Nat, at: Nat, m: Map[String, Nat]) -> Map[String, Nat] =
-  if i >= names.len then m else slots(names, i + 1, at + 8, m.put(names[i], at))
-
-def total(xs: Seq[Nat], i: Nat) -> Nat = if i >= xs.len then 0 else xs[i] + total(xs, i + 1)
-
-example numbers_encode_little_endian
-  check le(1, 4) == [1, 0, 0, 0] && le(-1, 2) == [255, 255] && le(258, 2) == [2, 1]
-  check rel(100, 105) == [251, 255, 255, 255]
+example offsets_are_relative
+  check rel(100, 105) == [251, 255, 255, 255] && frame(0) == [248, 255, 255, 255]
   check small(2147483647) && !small(2147483648) && small(-2147483648)

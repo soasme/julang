@@ -5,6 +5,13 @@ module std.text
 
 const digit_chars: Seq[String] = "0123456789".chars
 
+const hex_chars: Seq[String] = "0123456789ABCDEF".chars
+
+def hex_nat(s: String) -> Nat = hex_from(s.chars, 0, 0)
+
+def hex_from(cs: Seq[String], i: Nat, acc: Nat) -> Nat =
+  if i >= cs.len then acc else hex_from(cs, i + 1, acc * 16 + hex_chars.index_of(cs[i]).unwrap())
+
 def is_digit(c: String) -> Bool = c >= "0" && c <= "9"
 
 def is_alpha(c: String) -> Bool = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_"
@@ -52,6 +59,7 @@ example texts_join
 
 example numbers_print
   check nat_text(0) == "0" && nat_text(9) == "9" && nat_text(10) == "10" && nat_text(1203) == "1203"
+  check hex_nat("0") == 0 && hex_nat("FF") == 255 && hex_nat("D65F03C0") == 3596551104
   check int_text(-12) == "-12" && int_text(0) == "0" && int_text(7) == "7"
 
 example strings_quote

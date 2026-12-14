@@ -3,25 +3,30 @@ module ju.elf
   edition 2027
   verify standard
 
-use std.seq.upto
-use ju.x86.{Image, le, base, page}
+use ju.ir.Unit
+use ju.machine.{le, zeros, page}
+use ju.image.image
 
-def zeros(n: Nat) -> Seq[Nat] = upto(0, n).map(i => 0)
+const base: Nat = 4194304
+
+const headers: Nat = 176
 
 def header(machine: Nat, entry: Nat) -> Seq[Nat] =
   ([127, 69, 76, 70, 2, 1, 1, 0] ++ zeros(8) ++
     le(2, 2) ++ le(machine, 2) ++ le(1, 4) ++ le(entry, 8) ++ le(64, 8) ++ le(0, 8) ++
     le(0, 4) ++ le(64, 2) ++ le(56, 2) ++ le(2, 2) ++ le(64, 2) ++ le(0, 2) ++ le(0, 2))
 
-def segment(flags: Nat, offset: Nat, size: Nat, memory: Nat) -> Seq[Nat] =
-  le(1, 4) ++ le(flags, 4) ++ le(offset, 8) ++ le(base + offset, 8) ++ le(base + offset, 8) ++ le(size, 8) ++ le(memory, 8) ++ le(page, 8)
+def segment(flags: Nat, offset: Nat, at: Nat, size: Nat, memory: Nat) -> Seq[Nat] =
+  le(1, 4) ++ le(flags, 4) ++ le(offset, 8) ++ le(at, 8) ++ le(at, 8) ++ le(size, 8) ++ le(memory, 8) ++ le(page, 8)
 
-def elf(machine: Nat, img: Image) -> Seq[Nat] =
-  let code_end = page + img.code.len
-  let data = (code_end + page - 1) / page * page
-  let heads = header(machine, base + page) ++ segment(5, 0, code_end, code_end) ++ segment(6, data, img.data.len, img.memory)
-  heads ++ zeros(page - heads.len) ++ img.code ++ zeros(data - code_end) ++ img.data
+def machine_of(arch: String) -> Nat = if arch == "x86_64" then 62 else 183
+
+def elf(arch: String, u: Unit) -> Seq[Nat] =
+  let img = image(arch, u, base + headers)
+  let code_end = headers + img.code.len
+  (header(machine_of(arch), base + headers) ++ segment(5, 0, base, code_end, code_end) ++
+    segment(6, code_end, img.data_at, img.data.len, img.memory) ++ img.code ++ img.data)
 
 example headers_have_their_sizes
-  check header(62, 0).len == 64 && segment(5, 0, 0, 0).len == 56
+  check header(62, 0).len == 64 && segment(5, 0, 0, 0, 0).len == 56 && headers == 64 + 2 * 56
   check header(62, 4198400).slice(0, 4) == [127, 69, 76, 70]

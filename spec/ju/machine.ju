@@ -1,0 +1,38 @@
+module ju.machine
+  owners ju_core
+  edition 2027
+  verify standard
+
+use std.seq.upto
+
+record Places
+  fns: Map[String, Nat]
+  arity: Map[String, Nat]
+  texts: Map[String, Nat]
+  globals: Map[String, Nat]
+  buffers: Map[String, Nat]
+  stack: Nat
+
+record Image
+  code: Seq[Nat]
+  data: Seq[Nat]
+  data_at: Nat
+  memory: Nat
+
+const page: Nat = 65536
+
+const stack_size: Nat = 1048576
+
+def power2(k: Nat) -> Int = if k == 0 then 1 else 2 * power2(k - 1)
+
+def le(n: Int, k: Nat) -> Seq[Nat] =
+  let u = n % power2(8 * k)
+  upto(0, k).map(i => (u / power2(8 * i)) % 256)
+
+def zeros(n: Nat) -> Seq[Nat] = upto(0, n).map(i => 0)
+
+def round_up(n: Nat, k: Nat) -> Nat = (n + k - 1) / k * k
+
+example numbers_encode_little_endian
+  check le(1, 4) == [1, 0, 0, 0] && le(-1, 2) == [255, 255] && le(258, 2) == [2, 1]
+  check round_up(4097, 4096) == 8192 && round_up(4096, 4096) == 4096 && zeros(2) == [0, 0]
