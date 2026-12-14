@@ -5,7 +5,7 @@ module ju0.cli
 
 use ju0.lexer.{Pos, LexError, LexErrorKind, lex, join, join_sep, nat_text}
 use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text}
-use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, load, eval, run_check, show, error_message, error_text}
+use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, load, eval, run_check, show, error_message, error_text, distinct, flat}
 use ju0.explore.{Traced, Tried, Boundary, Told, explore, tried, told, call_text, boundaries}
 
 record CliOutput
@@ -179,6 +179,23 @@ def diff_sources(ss: Seq[Source]) -> CliOutput =
       Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
       Ok(new) => diff_report(old, new)
     })
+  }
+
+def is_error(text: String) -> Bool = text.len >= 6 && text.chars.slice(0, 6) == "error[".chars
+
+def pin_body(t: Told) -> String =
+  join(t.calls.slice(0, t.calls.len - 1).map(c => "  let r = " ++ call_text(c) ++ "\n")) ++ "  check " ++ call_text(t.calls[t.calls.len - 1]) ++ " == " ++ t.was ++ "\n"
+
+def pin_bodies(bs: Seq[Boundary]) -> Seq[String] =
+  distinct(flat(bs.filter(b => !b.pinned).map(b => match b.told { Some(t) => (if is_error(t.was) then [] else [pin_body(t)]), None => [] })), 0, [])
+
+def pin_lines(ps: Seq[String], i: Nat) -> String =
+  if i >= ps.len then "" else (if i == 0 then "" else "\n") ++ "example pin_" ++ nat_text(i + 1) ++ "\n" ++ ps[i] ++ pin_lines(ps, i + 1)
+
+def pin_sources(ss: Seq[Source]) -> CliOutput =
+  match load_sources(ss) {
+    Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
+    Ok(_) => CliOutput { exit_code: 0, stdout: pin_lines(pin_bodies(boundaries(parse_sources(ss, 0, []).unwrap())), 0), stderr: "" }
   }
 
 def boundaries_sources(ss: Seq[Source]) -> CliOutput =
@@ -367,6 +384,19 @@ example diff_shows_changed_behaviour
     stderr: ""
   }
   check diff_sources([Source { path: "a.ju", text: one_src }, Source { path: "a.ju", text: one_src }]) == CliOutput { exit_code: 0, stdout: "no change found\n", stderr: "" }
+
+example pin_writes_the_examples_that_pin_boundaries
+  check pin_sources(one("m.ju", "module m\nstate volatile\n  n: Nat = 0\naction inc() -> Nat\n  when n > 1 => n\n  otherwise =>\n    n' = n + 1\n    n'\n")).stdout == lines([
+    "example pin_1",
+    "  let r = inc()",
+    "  check inc() == 2",
+    "",
+    "example pin_2",
+    "  let r = inc()",
+    "  let r = inc()",
+    "  check inc() == 2"
+  ])
+  check pin_sources(one("m.ju", "module m\nstate volatile\n  n: Nat = 0\naction inc() -> Nat\n  otherwise =>\n    n' = n + 1\n    n'\ninvariant small: n < 1\n")).stdout == ""
 
 example exploring_names_what_never_ran
   check explore_sources(one("m.ju", "module m\ntype Code = String where self.len == 7\nstate volatile\n  n: Nat = 0\naction put(c: Code) -> Nat\n  otherwise =>\n    n' = n + 1\n    n'\nquery get() -> Nat\n  otherwise => n\n")).stdout == "never called: put\ntheorems: 0, failed: 0\ntraces: 100, failed: 0\n"

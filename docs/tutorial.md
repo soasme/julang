@@ -164,6 +164,22 @@ boundaries: 5, unpinned: 5
 
 Under each boundary is the shortest trace ju0 found that tells the spec from the changed one: what its last call gives now, and what it could give. The fourth `add` gives 3 because the cart is full; with `>` it would give 4. An example at a boundary pins it, and the trace is that example almost written: one that adds a fourth line and checks that the cart still has 3 pins both the guard of `add` and its comparison. A boundary with no trace, like `total() <= 30` here, is one no trace of 10 calls tells apart. It may change nothing at all, or it may need a longer trace.
 
+`ju0 pin` writes those examples, deciding each boundary the way the spec decides it now:
+
+```
+$ ju0 pin cart.ju
+example pin_1
+  check add(item: "", qty: 10) == 1
+
+example pin_2
+  let r = add(item: "", qty: 0)
+  let r = add(item: "", qty: 0)
+  let r = add(item: "", qty: 0)
+  check add(item: "", qty: 0) == 3
+```
+
+Append them, rename them, and `ju0 boundaries` is left with only `total() <= 30`. If an example says the opposite of what you meant, the spec is wrong, not the example: change the spec, and the example with it.
+
 ## Reviewing a change
 
 Say a change to the cart drops the guard `when lines.len >= 3 => lines.len` from `add`, and saves the result as `cart_new.ju`. `ju0 diff` shows what the change does, not which lines it touches. It runs the old examples on the new spec, and searches for the shortest trace that gives something else:

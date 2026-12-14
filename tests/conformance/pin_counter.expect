@@ -1,0 +1,5 @@
+$ ju0 pin counter.ju
+exit 0
+--- stdout
+example pin_1
+  check inc(by: 10) == 10

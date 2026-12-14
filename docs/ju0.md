@@ -10,8 +10,8 @@ The spec of ju0 is in [`spec/ju0/`](../spec/ju0). It is written in JuLang, and i
 | `syntax.ju` | The syntax tree, the canonical token form of every tree (`emit`), well-formedness, and a parser with theorems that it inverts `emit` |
 | `eval.ju` | Values and their total order, loading and static checks, type boundaries and refinements, evaluation, action steps, built-in methods, examples, error messages |
 | `explore.ju` | Sampling theorems for a counterexample; searching random traces of actions and queries for a failing call, or for one that tells two specs apart, then shrinking the trace; and changing each boundary to see whether an example notices |
-| `cli.ju` | What `check`, `run`, `explore`, `boundaries` and `diff` print for a list of source files, exact output formats, exit codes, and the end-to-end acceptance examples |
-| `main.ju` | The command line: `ju0 check`, `ju0 run`, `ju0 explore` and `ju0 boundaries`, each on `<file>...`, and `ju0 diff <old> <new> <file>...`; reading the files, and usage errors |
+| `cli.ju` | What `check`, `run`, `explore`, `boundaries`, `pin` and `diff` print for a list of source files, exact output formats, exit codes, and the end-to-end acceptance examples |
+| `main.ju` | The command line: `ju0 check`, `ju0 run`, `ju0 explore`, `ju0 boundaries` and `ju0 pin`, each on `<file>...`, and `ju0 diff <old> <new> <file>...`; reading the files, and usage errors |
 
 ## What ju0 runs
 
@@ -91,6 +91,16 @@ boundaries: 3, unpinned: 2
 ```
 
 Each unpinned boundary is a question for the author: an example at the boundary answers it. Some flips change nothing, such as `a < b` in `if a < b then a else b`, and no example can pin them. The ju0 spec's own boundaries are pinned except for a handful of that kind.
+
+`ju0 pin` writes those examples. For each unpinned boundary with a trace, where the spec's answer is a value, it prints an example that makes the trace's calls and checks the last one gives what the spec gives now. Appended to the spec, the examples pass and pin those boundaries:
+
+```
+$ ju0 pin tests/conformance/counter.ju
+example pin_1
+  check inc(by: 10) == 10
+```
+
+An example can't check that a call fails, so a boundary where the spec gives an error is left for the author, and so is one no trace tells apart. Rename the examples once appended; they are named by number only.
 
 `ju0 diff old.ju new.ju` shows a change to a spec as changed behaviour. The two first modules share the files that follow. It runs the old spec's examples on the new spec and lists each one whose outcome changes. Then it searches for the shortest trace whose calls give something else in the new spec, the way `ju0 boundaries` does. It exits with 1 when it finds a change:
 

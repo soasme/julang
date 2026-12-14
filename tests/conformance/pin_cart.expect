@@ -1,0 +1,11 @@
+$ ju0 pin cart.ju
+exit 0
+--- stdout
+example pin_1
+  check add(item: "", qty: 10) == 1
+
+example pin_2
+  let r = add(item: "", qty: 0)
+  let r = add(item: "", qty: 0)
+  let r = add(item: "", qty: 0)
+  check add(item: "", qty: 0) == 3
