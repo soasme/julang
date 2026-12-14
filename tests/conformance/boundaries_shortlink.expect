@@ -1,0 +1,16 @@
+$ ju0 boundaries shortlink.ju
+exit 1
+--- stdout
+unpinned: type Code = String where 6 <= self.len && self.len <= 8
+  could be: type Code = String where 6 < self.len && self.len <= 8
+unpinned: type Code = String where 6 <= self.len && self.len <= 8
+  could be: type Code = String where 6 <= self.len && self.len < 8
+unpinned in record Link: invariant expires_after_created: expires.all(e => e > created)
+  could be: invariant expires_after_created: expires.all(e => e >= created)
+unpinned in def recent: ts.filter(t => now - t < rate_window)
+  could be: ts.filter(t => now - t <= rate_window)
+unpinned in def live: l.expires.all(e => now < e)
+  could be: l.expires.all(e => now <= e)
+unpinned in action shorten: when ttl.any(d => d == 0 || d > max_ttl) => Err(BadTtl)
+  could be: when ttl.any(d => d == 0 || d >= max_ttl) => Err(BadTtl)
+boundaries: 7, unpinned: 6

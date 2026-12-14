@@ -130,6 +130,25 @@ FAIL bounded: counterexample
 
 The random choices come from a fixed seed, so every run, and every implementation of ju0, finds the same trace.
 
+## Asking which boundaries the examples decide
+
+Each comparison in a spec is a decision: is a cart with 3 lines full, or one with 4? `ju0 boundaries` flips every `<`, `<=`, `>` and `>=` between strict and not, and lists the ones no example notices:
+
+```
+$ ju0 boundaries cart.ju
+unpinned: type Qty = Nat where self <= 10
+  could be: type Qty = Nat where self < 10
+unpinned in action add: when lines.len >= 3 => lines.len
+  could be: when lines.len > 3 => lines.len
+unpinned: invariant small: total() <= 30
+  could be: invariant small: total() < 30
+unpinned in step property lines_only_grow: lines'.len >= lines.len
+  could be: lines'.len > lines.len
+boundaries: 4, unpinned: 4
+```
+
+An example at a boundary pins it. One that adds a fourth line and checks that the cart still has 3 pins the guard of `add`.
+
 ## Generic types
 
 Records, enums and defs can take type parameters:

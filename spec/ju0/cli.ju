@@ -6,7 +6,7 @@ module ju0.cli
 use ju0.lexer.{Pos, LexError, LexErrorKind, lex, join, join_sep, nat_text}
 use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text}
 use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, load, eval, run_check, show, error_message, error_text}
-use ju0.explore.{Traced, Tried, explore, tried, call_text}
+use ju0.explore.{Traced, Tried, Boundary, explore, tried, call_text, boundaries}
 
 record CliOutput
   exit_code: Nat
@@ -140,6 +140,23 @@ def explore_sources(ss: Seq[Source]) -> CliOutput =
   match load_sources(ss) {
     Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
     Ok(p) => explore_report(tried(p), explore(p))
+  }
+
+def boundary_lines(b: Boundary) -> String =
+  if b.pinned then "" else "unpinned" ++ (if b.item == "" then "" else " in " ++ b.item) ++ ": " ++ b.was ++ "\n  could be: " ++ b.now ++ "\n"
+
+def boundaries_report(bs: Seq[Boundary]) -> CliOutput =
+  let unpinned = bs.filter(b => !b.pinned).len
+  CliOutput {
+    exit_code: (if unpinned == 0 then 0 else 1),
+    stdout: join(bs.map(b => boundary_lines(b))) ++ "boundaries: " ++ nat_text(bs.len) ++ ", unpinned: " ++ nat_text(unpinned) ++ "\n",
+    stderr: ""
+  }
+
+def boundaries_sources(ss: Seq[Source]) -> CliOutput =
+  match load_sources(ss) {
+    Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
+    Ok(_) => boundaries_report(boundaries(parse_sources(ss, 0, []).unwrap()))
   }
 
 def split_from(cs: Seq[String], i: Nat, cur: String, acc: Seq[String]) -> Seq[String] =
@@ -290,6 +307,13 @@ example exploring_samples_theorems
 
 example exploring_skips_what_cannot_run
   check explore_sources(one("declared.ju", declared_src)).stdout == "skip sorted_keeps_length\ntheorems: 1, failed: 0\ntraces: 0, failed: 0\n"
+
+example boundaries_no_example_pins_are_listed
+  check boundaries_sources(one("m.ju", "module m\ntype Small = Nat where self < 10\nconst limit: Small = 3\nexample fits\n  check limit == 3\n")) == CliOutput {
+    exit_code: 1,
+    stdout: "unpinned: type Small = Nat where self < 10\n  could be: type Small = Nat where self <= 10\nboundaries: 1, unpinned: 1\n",
+    stderr: ""
+  }
 
 example exploring_names_what_never_ran
   check explore_sources(one("m.ju", "module m\ntype Code = String where self.len == 7\nstate volatile\n  n: Nat = 0\naction put(c: Code) -> Nat\n  otherwise =>\n    n' = n + 1\n    n'\nquery get() -> Nat\n  otherwise => n\n")).stdout == "never called: put\ntheorems: 0, failed: 0\ntraces: 100, failed: 0\n"

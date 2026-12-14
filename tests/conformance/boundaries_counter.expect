@@ -1,0 +1,8 @@
+$ ju0 boundaries counter.ju
+exit 1
+--- stdout
+unpinned in action inc: when n + by > 10 => n
+  could be: when n + by >= 10 => n
+unpinned: invariant small: n <= 10
+  could be: invariant small: n < 10
+boundaries: 2, unpinned: 2

@@ -1,7 +1,7 @@
 """Differential test: the entry against the spec.
 
 Mutates the conformance programs and generates session lines, runs the entry on each case with
-check, explore or run, and asks the spec, run by the entry itself, whether it gives the same
+check, explore, boundaries or run, and asks the spec, run by the entry itself, whether it gives the same
 output: for each case, one session line such as `check_sources(...) == CliOutput { ... }` is
 evaluated in spec/ju0/cli.ju. The two agree only if both the entry and its run of the spec are
 right, or both wrong in the same way.
@@ -72,7 +72,7 @@ def main():
     cases = []
     with tempfile.TemporaryDirectory() as tmp:
         for _ in range(count):
-            mode = rng.choice(["check", "explore", "run"])
+            mode = rng.choice(["check", "explore", "boundaries", "run"])
             src = rng.choice(texts)
             if mode != "run" and rng.random() < 0.7:
                 src = mutate(rng, src)

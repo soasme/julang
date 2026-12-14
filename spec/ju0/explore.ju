@@ -3,9 +3,9 @@ module ju0.explore
   edition 2027
   verify standard
 
-use ju0.lexer.{join_sep, lex}
-use ju0.syntax.{TypeRef, Variant, FieldDecl, NamedExpr, Param, Expr, parse}
-use ju0.eval.{Program, Value, flat, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all, subst, erase, construct}
+use ju0.lexer.{Token, TokenKind, Pos, join_sep, lex}
+use ju0.syntax.{TypeRef, Variant, FieldDecl, NamedExpr, Param, Expr, Item, Module, Header, parse, emit_item, emit_header, render_tokens, sym}
+use ju0.eval.{Program, Value, flat, item_label, run_check, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all, subst, erase, construct}
 
 const traces: Nat = 100
 
@@ -324,6 +324,44 @@ const dividing_src: String = "module m\nstate volatile\n  n: Nat = 1\naction bum
 def stuck(p: Program, f: Found, i: Nat) -> Bool =
   i >= f.calls.len || (!replay(p, without(f.calls, i), p.initial, []).any(g => g.error == f.error) && stuck(p, f, i + 1))
 
+record Boundary
+  item: String
+  was: String
+  now: String
+  pinned: Bool
+
+def flip(k: TokenKind) -> Option[TokenKind] =
+  match k { TSym("<") => Some(sym("<=")), TSym("<=") => Some(sym("<")), TSym(">") => Some(sym(">=")), TSym(">=") => Some(sym(">")), _ => None }
+
+def upto(n: Nat, acc: Seq[Nat]) -> Seq[Nat] = if acc.len >= n then acc else upto(n, acc ++ [acc.len])
+
+def outcomes(ms: Seq[Module]) -> Option[Seq[Outcome]] =
+  match load(ms) { Ok(p) => Some(p.checks.map(c => run_check(p, c).outcome)), Err(_) => None }
+
+def tested(i: Item) -> Bool = match i { IExample(_, _) => true, ITheorem(_, _) => true, _ => false }
+
+def line_start(ks: Seq[TokenKind], k: Nat) -> Nat = if k == 0 || [TNewline, TIndent, TDedent].contains(ks[k - 1]) then k else line_start(ks, k - 1)
+
+def line_end(ks: Seq[TokenKind], k: Nat) -> Nat = if k >= ks.len || ks[k] == TNewline then k else line_end(ks, k + 1)
+
+def line_of(ks: Seq[TokenKind], k: Nat) -> String = render_tokens(ks.slice(line_start(ks, k), line_end(ks, k)))
+
+def reparsed(h: Header, ks: Seq[TokenKind]) -> Option[Item] =
+  match parse((emit_header(h) ++ ks ++ [TEnd]).map(k => Token { kind: k, pos: Pos { line: 1, column: 1 } })) { Ok(m) => m.items.get(0), Err(_) => None }
+
+def boundaries(ms: Seq[Module]) -> Seq[Boundary] =
+  let base = outcomes(ms)
+  flat(upto(ms[0].items.len, []).filter(j => !tested(ms[0].items[j])).map(j => item_boundaries(ms, base, j)))
+
+def item_boundaries(ms: Seq[Module], base: Option[Seq[Outcome]], j: Nat) -> Seq[Boundary] =
+  let ks = emit_item(ms[0].items[j])
+  flat(upto(ks.len, []).map(k => match flip(ks[k]) { Some(t) => [boundary_at(ms, base, j, ks, k, ks.slice(0, k) ++ [t] ++ ks.slice(k + 1, ks.len))], None => [] }))
+
+def boundary_at(ms: Seq[Module], base: Option[Seq[Outcome]], j: Nat, ks: Seq[TokenKind], k: Nat, flipped: Seq[TokenKind]) -> Boundary =
+  let m = ms[0]
+  let same = (match reparsed(m.header, flipped) { Some(i) => outcomes([Module { ..m, items: m.items.slice(0, j) ++ [i] ++ m.items.slice(j + 1, m.items.len) }] ++ ms.slice(1, ms.len)) == base, None => false })
+  Boundary { item: (if line_start(ks, k) == 0 then "" else item_label(m.items[j])), was: line_of(ks, k), now: line_of(flipped, k), pinned: !same }
+
 example guarded_actions_keep_invariants
   check explored(guarded_src) == Traced { found: None, traces: 100, uncalled: [] }
 
@@ -356,3 +394,11 @@ example a_counterexample_names_its_values
 
 example the_seed_steps_deterministically
   check next_seed(1) == 7806831264735756412 && roll(1, 7) == 2
+
+const stops_src: String = "module m\nstate volatile\n  n: Nat = 0\naction inc() -> Nat\n  when n >= 2 => n\n  otherwise =>\n    n' = n + 1\n    n'\nquery big() -> Bool\n  otherwise => n > 5\nexample stops\n  check inc() == 1\n  check inc() == 2\n  check inc() == 2\n"
+
+example examples_pin_boundaries
+  check boundaries([parse(lex(stops_src).unwrap()).unwrap()]) == [
+    Boundary { item: "action inc", was: "when n >= 2 => n", now: "when n > 2 => n", pinned: true },
+    Boundary { item: "query big", was: "otherwise => n > 5", now: "otherwise => n >= 5", pinned: false }
+  ]

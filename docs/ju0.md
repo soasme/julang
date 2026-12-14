@@ -47,7 +47,7 @@ ju0 also reads the parts of the precision layer it can't run, so a spec that use
 
 Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces and budgets. When a spec loads, ju0 checks its names, effects, type names and arities, and assignments. It checks the types of values only at boundaries (parameters, results, fields, state and constants), not statically.
 
-`ju0 check`, `ju0 run` and `ju0 explore` take one or more files. The first file's examples run, its actions serve the session, or its theorems, actions and queries are explored. The other files are modules it may use, found by the name in their `module` line, not by their path. An error names the file it is in.
+`ju0 check`, `ju0 run`, `ju0 explore` and `ju0 boundaries` take one or more files. The first file's examples run, its actions serve the session, its theorems, actions and queries are explored, or its boundaries are tried. The other files are modules it may use, found by the name in their `module` line, not by their path. An error names the file it is in.
 
 ```
 $ ju0 check tests/conformance/counter.ju
@@ -76,6 +76,19 @@ traces: 0, failed: 0
 ```
 
 `ju0 explore` finds spec bugs no example covers. It tries each theorem of the first module on 100 draws for the `forall`s it starts with. On the first counterexample, or the first error, it shrinks the values while the theorem fails the same way: an integer toward 0, a string to one earlier in its pool, `true` to `false`, a collection to one with an element fewer or smaller, and a record or constructor to one with a part smaller. Then it prints them. A theorem that needs a declarative def or another quantifier is skipped: ju0 can't evaluate it. Then it runs up to 100 traces of 10 random calls to the first module's actions and queries. Each argument is drawn from its parameter's type, from small pools of boundary values: `0`, `1`, `-1`, `10`, `100`, `""`, short collections, every variant of an enum. Each module adds its own integer and string literals to the pools, so draws reach its limits, such as `50` in `n < 50`, and its sample strings. A draw outside a refinement or a record invariant is outside the type, so that call is skipped. An action or query that no trace called is listed as `never called`, so a type no pool value fits can't make exploring pass without testing it. A trace fails when a call breaks an invariant or a step property, or ends in an error. ju0 then shrinks the trace while the same error remains: it drops calls, and makes arguments smaller the way it shrinks a counterexample. Then it prints the trace. The random numbers come from a 64-bit linear congruential generator with a fixed seed, all specified in `explore.ju`, so every entry finds the same trace.
+
+`ju0 boundaries` asks which comparisons the examples decide. It flips each `<`, `<=`, `>` and `>=` of the first module outside its examples and theorems, one at a time, between strict and not, and runs the examples again. A boundary is pinned when the flip changes some example's outcome, or stops the spec loading. Each unpinned one is listed with the line it is on, as it is and as it could be, and the exit code is 1:
+
+```
+$ ju0 boundaries tests/conformance/counter.ju
+unpinned in action inc: when n + by > 10 => n
+  could be: when n + by >= 10 => n
+unpinned: invariant small: n <= 10
+  could be: invariant small: n < 10
+boundaries: 2, unpinned: 2
+```
+
+Each unpinned boundary is a question for the author: an example at the boundary answers it.
 
 ## The cache
 
@@ -114,7 +127,7 @@ The acceptance tests are the examples:
 - `lexer.ju`: layout, brackets, symbols, primes, strings, and every lexical error;
 - `syntax.ju`: precedence, associativity, guards, blocks, headers, error positions and rendering;
 - `eval.ju`: integer division, unbounded integers, the total order of values, error codes, and the depth of calls;
-- `explore.ju`: drawing values from types, sampling theorems, finding a failing trace, and shrinking counterexamples and traces;
+- `explore.ju`: drawing values from types, sampling theorems, finding a failing trace, shrinking counterexamples and traces, and pinning boundaries;
 - `cli.ju`: whole programs through `check`, `run` and `explore`, with exact stdout, stderr and exit codes.
 
 **Stage 1: ju0 runs specs.** `ju0 check` runs the examples of any spec in the subset, and `ju0 run` drives its actions. JuLang can now describe small state machines, and every new spec in the subset is executable.
