@@ -3,11 +3,10 @@ exit 1
 --- stdout
 ok   counts_add_up
 FAIL error[E412] invariant small violated
-  add(item: "", qty: 10)
   add(item: "", qty: 3)
   add(item: "", qty: 10)
+  add(item: "", qty: 10)
   add(item: "", qty: 3)
-  add(item: "", qty: 3)
-  add(item: "", qty: 2)
+  add(item: "", qty: 5)
 theorems: 1, failed: 0
-traces: 6, failed: 1
+traces: 16, failed: 1

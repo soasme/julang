@@ -2,6 +2,5 @@ $ ju0 explore shortlink.ju
 exit 0
 --- stdout
 ok   live_without_expiry
-never called: shorten
 theorems: 1, failed: 0
 traces: 100, failed: 0

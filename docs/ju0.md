@@ -62,9 +62,9 @@ FAIL other_names_stay_out: error[E401] unknown name unit
 examples: 2, failed: 1
 $ ju0 explore tests/conformance/ledger.ju
 FAIL error[E412] invariant bounded violated
-  post(e: Entry { who: "", amount: 10 }, kind: Debit(100))
+  post(e: Entry { who: "", amount: 1 }, kind: Debit(1000))
 theorems: 0, failed: 0
-traces: 14, failed: 1
+traces: 1, failed: 1
 $ ju0 explore tests/conformance/numbers.ju
 ok   doubles
 FAIL small: counterexample
@@ -74,7 +74,7 @@ theorems: 3, failed: 1
 traces: 0, failed: 0
 ```
 
-`ju0 explore` finds spec bugs no example covers. It tries each theorem of the first module on 100 draws for the `forall`s it starts with. On the first counterexample, or the first error, it shrinks the values while the theorem fails the same way: an integer toward 0, a string to one earlier in its pool, `true` to `false`, a collection to one with an element fewer or smaller, and a record or constructor to one with a part smaller. Then it prints them. A theorem that needs a declarative def or another quantifier is skipped: ju0 can't evaluate it. Then it runs up to 100 traces of 10 random calls to the first module's actions and queries. Each argument is drawn from its parameter's type, from small pools of boundary values: `0`, `1`, `-1`, `10`, `100`, `""`, short collections, every variant of an enum. A draw outside a refinement or a record invariant is outside the type, so that call is skipped. An action or query that no trace called is listed as `never called`, so a type no pool value fits can't make exploring pass without testing it. A trace fails when a call breaks an invariant or a step property, or ends in an error. ju0 then shrinks the trace while the same error remains: it drops calls, and makes arguments smaller the way it shrinks a counterexample. Then it prints the trace. The random numbers come from a 64-bit linear congruential generator with a fixed seed, all specified in `explore.ju`, so every entry finds the same trace.
+`ju0 explore` finds spec bugs no example covers. It tries each theorem of the first module on 100 draws for the `forall`s it starts with. On the first counterexample, or the first error, it shrinks the values while the theorem fails the same way: an integer toward 0, a string to one earlier in its pool, `true` to `false`, a collection to one with an element fewer or smaller, and a record or constructor to one with a part smaller. Then it prints them. A theorem that needs a declarative def or another quantifier is skipped: ju0 can't evaluate it. Then it runs up to 100 traces of 10 random calls to the first module's actions and queries. Each argument is drawn from its parameter's type, from small pools of boundary values: `0`, `1`, `-1`, `10`, `100`, `""`, short collections, every variant of an enum. Each module adds its own integer and string literals to the pools, so draws reach its limits, such as `50` in `n < 50`, and its sample strings. A draw outside a refinement or a record invariant is outside the type, so that call is skipped. An action or query that no trace called is listed as `never called`, so a type no pool value fits can't make exploring pass without testing it. A trace fails when a call breaks an invariant or a step property, or ends in an error. ju0 then shrinks the trace while the same error remains: it drops calls, and makes arguments smaller the way it shrinks a counterexample. Then it prints the trace. The random numbers come from a 64-bit linear congruential generator with a fixed seed, all specified in `explore.ju`, so every entry finds the same trace.
 
 ## The cache
 

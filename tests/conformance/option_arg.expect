@@ -2,6 +2,6 @@ $ ju0 explore option_arg.ju
 exit 1
 --- stdout
 FAIL error[E412] invariant small violated
-  put(x: Some(100))
+  put(x: Some(50))
 theorems: 0, failed: 0
-traces: 1, failed: 1
+traces: 3, failed: 1

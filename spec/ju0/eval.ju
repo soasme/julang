@@ -3,8 +3,8 @@ module ju0.eval
   edition 2027
   verify standard
 
-use ju0.lexer.{join, join_sep, int_text, nat_text, quote, lex}
-use ju0.syntax.{TypeRef, Pattern, Expr, Arg, FieldInit, MatchArm, Stmt, Body, Arm, Param, FieldDecl, NamedExpr, Variant, StateVar, OpKind, Item, Module, Line, emit_expr, render_tokens, strip_prime, parse, parse_line}
+use ju0.lexer.{TokenKind, join, join_sep, int_text, nat_text, quote, lex}
+use ju0.syntax.{TypeRef, Pattern, Expr, Arg, FieldInit, MatchArm, Stmt, Body, Arm, Param, FieldDecl, NamedExpr, Variant, StateVar, OpKind, Item, Module, Line, emit, emit_expr, render_tokens, strip_prime, parse, parse_line}
 
 enum Value {
   VBool(Bool), VInt(Int), VStr(String),
@@ -83,6 +83,7 @@ record Program
   imports: Map[String, String]
   deps: Map[String, Program]
   depth: Nat
+  literals: Seq[Value]
 
 record Out
   value: Value
@@ -422,7 +423,12 @@ def add_items(p: Program, items: Seq[Item], i: Nat) -> Program =
   if i >= items.len then p else add_items(add_item(p, items[i]), items, i + 1)
 
 def skeleton(m: Module) -> Program =
-  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], steps: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {}, depth: 0 }, m.items, 0)
+  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], steps: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {}, depth: 0, literals: distinct(flat(emit(m).map(k => literal(k))), 0, []) }, m.items, 0)
+
+def literal(k: TokenKind) -> Seq[Value] = match k { TInt(n) => [VInt(n)], TStr(s) => [VStr(s)], _ => [] }
+
+def distinct[T](xs: Seq[T], i: Nat, acc: Seq[T]) -> Seq[T] =
+  if i >= xs.len then acc else distinct(xs, i + 1, (if acc.contains(xs[i]) then acc else acc ++ [xs[i]]))
 
 record ImportName
   name: String

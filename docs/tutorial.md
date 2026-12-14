@@ -98,14 +98,13 @@ Delete the guard `when lines.len >= 3 => lines.len`, and the one example still p
 $ ju0 explore cart.ju
 ok   counts_add_up
 FAIL error[E412] invariant small violated
-  add(item: "", qty: 10)
   add(item: "", qty: 3)
   add(item: "", qty: 10)
+  add(item: "", qty: 10)
   add(item: "", qty: 3)
-  add(item: "", qty: 3)
-  add(item: "", qty: 2)
+  add(item: "", qty: 5)
 theorems: 1, failed: 0
-traces: 6, failed: 1
+traces: 16, failed: 1
 ```
 
 The trace is shrunk before it's printed: calls are dropped, and arguments made smaller, while the same error remains. A false theorem gets a shrunk counterexample the same way. With `xs: Seq[Nat]` instead of `Seq[Line]`, nothing bounds the elements, and:
