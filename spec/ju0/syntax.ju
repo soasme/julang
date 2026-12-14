@@ -93,7 +93,7 @@ record Module
   header: Header
   items: Seq[Item]
 
-enum Line { LLet(String, Expr), LExpr(Expr) }
+enum Line { LLet(String, Expr), LExpr(Expr), LAdvance(Expr) }
 
 record SyntaxError
   pos: Pos
@@ -428,10 +428,11 @@ def parse(ts: Seq[Token]) -> Result[Module, SyntaxError] =
 def parse_line(ts: Seq[Token]) -> Result[Line, SyntaxError] =
   let c = Cursor { at: 0, ok: true }
   let binds = peek(ts, c) == kw("let")
+  let waits = peek(ts, c) == kw("advance")
   let n = p_lower(ts, forward(c, 1))
-  let e = p_expr(ts, if binds then expect(ts, n.next, sym("=")) else c, true)
+  let e = p_expr(ts, if binds then expect(ts, n.next, sym("=")) else if waits then forward(c, 1) else c, true)
   let end = expect(ts, expect(ts, e.next, TNewline), TEnd)
-  (if !end.ok then Err(error_at(ts, end.at)) else if binds then Ok(LLet(n.value, e.value)) else Ok(LExpr(e.value)))
+  (if !end.ok then Err(error_at(ts, end.at)) else if binds then Ok(LLet(n.value, e.value)) else if waits then Ok(LAdvance(e.value)) else Ok(LExpr(e.value)))
 
 def p_header(ts: Seq[Token], c: Cursor) -> Parsed[Header] =
   let path = p_path(ts, expect(ts, c, kw("module")), [])

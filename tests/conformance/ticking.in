@@ -1,0 +1,6 @@
+tick()
+advance 4
+tick()
+advance 1
+tick()
+let t = tick()

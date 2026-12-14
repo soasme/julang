@@ -1417,7 +1417,8 @@ def shown(src: String) -> String = shown_in(bare, src)
 def shown_in(p: Program, src: String) -> String =
   match parse_line(lex(src ++ "\n").unwrap()).unwrap() {
     LExpr(e) => (match eval(p, Pure, {}, {}, e) { Ok(o) => show(o.value), Err(x) => error_message(x) }),
-    LLet(_, _) => "a let is not an expression"
+    LLet(_, _) => "a let is not an expression",
+    LAdvance(_) => "advance is not an expression"
   }
 
 example integer_division_rounds_down

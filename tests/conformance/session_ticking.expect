@@ -1,0 +1,7 @@
+$ ju0 run ticking.ju < ticking.in
+exit 0
+--- stdout
+= 0
+= 4
+! error[E412] invariant early violated
+! error[E412] invariant early violated
