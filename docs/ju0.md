@@ -9,8 +9,9 @@ The spec of ju0 is in [`spec/ju0/`](../spec/ju0). It is written in JuLang, and i
 | `lexer.ju` | Characters to tokens, including the layout tokens `TNewline`, `TIndent` and `TDedent`, and the comment ban |
 | `syntax.ju` | The syntax tree, the canonical token form of every tree (`emit`), well-formedness, and a parser with theorems that it inverts `emit` |
 | `eval.ju` | Values and their total order, loading and static checks, type boundaries and refinements, evaluation, action steps, built-in methods, examples, error messages |
-| `cli.ju` | What `check` and `run` print for a list of source files, exact output formats, exit codes, and the end-to-end acceptance examples |
-| `main.ju` | The command line: `ju0 check <file>...` and `ju0 run <file>...`, reading the files, and usage errors |
+| `explore.ju` | Searching random traces of actions and queries for a failing call, and shrinking the trace |
+| `cli.ju` | What `check`, `run` and `explore` print for a list of source files, exact output formats, exit codes, and the end-to-end acceptance examples |
+| `main.ju` | The command line: `ju0 check`, `ju0 run` and `ju0 explore`, each on `<file>...`, reading the files, and usage errors |
 
 ## What ju0 runs
 
@@ -32,7 +33,7 @@ ju0 also reads the parts of the precision layer it can't run, so a spec that use
 
 Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces, budgets, holes and generics. ju0 checks types only at boundaries (parameters, results, fields, state and constants), not statically.
 
-`ju0 check` and `ju0 run` take one or more files. The first file's examples run, or its actions serve the session. The other files are modules it may use, found by the name in their `module` line, not by their path. An error names the file it is in.
+`ju0 check`, `ju0 run` and `ju0 explore` take one or more files. The first file's examples run, its actions serve the session, or its actions and queries are explored. The other files are modules it may use, found by the name in their `module` line, not by their path. An error names the file it is in.
 
 ```
 $ ju0 check tests/conformance/counter.ju
@@ -46,7 +47,13 @@ $ ju0 check tests/conformance/app.ju tests/conformance/shapes.ju
 ok   areas_add_up
 FAIL other_names_stay_out: error[E401] unknown name unit
 examples: 2, failed: 1
+$ ju0 explore tests/conformance/ledger.ju
+FAIL error[E412] invariant bounded violated
+  post(e: Entry { who: "a", amount: 10 }, kind: Debit(100))
+traces: 14, failed: 1
 ```
+
+`ju0 explore` finds spec bugs no example covers. It runs up to 100 traces of 10 random calls to the first module's actions and queries. Each argument is drawn from its parameter's type, from small pools of boundary values: `0`, `1`, `-1`, `10`, `100`, `""`, short collections, every variant of an enum. A draw outside a refinement or a record invariant is outside the type, so that call is skipped. A trace fails when a call breaks an invariant or ends in an error. ju0 then shrinks the trace, dropping calls while the same error remains, and prints it. The random numbers come from a 64-bit linear congruential generator with a fixed seed, all specified in `explore.ju`, so every entry finds the same trace.
 
 ## The cache
 

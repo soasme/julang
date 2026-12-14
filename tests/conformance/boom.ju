@@ -1,0 +1,3 @@
+module boom
+query boom() -> Nat
+  otherwise => 1 / 0

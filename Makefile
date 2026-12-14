@@ -48,7 +48,8 @@ self: build
 	$(JU0) check $(SPEC)/lexer.ju
 	$(JU0) check $(SPEC)/syntax.ju $(SPEC)/lexer.ju
 	$(JU0) check $(SPEC)/eval.ju $(SPEC)/lexer.ju $(SPEC)/syntax.ju
-	$(JU0) check $(SPEC)/cli.ju $(SPEC)/lexer.ju $(SPEC)/syntax.ju $(SPEC)/eval.ju
+	$(JU0) check $(SPEC)/explore.ju $(SPEC)/lexer.ju $(SPEC)/syntax.ju $(SPEC)/eval.ju
+	$(JU0) check $(SPEC)/cli.ju $(SPEC)/lexer.ju $(SPEC)/syntax.ju $(SPEC)/eval.ju $(SPEC)/explore.ju
 
 # the entry's source, to attach to a GitHub release; publishing it builds the binaries
 release: check

@@ -1,8 +1,8 @@
 """Differential test: the entry against the spec.
 
-Mutates the conformance programs and generates session lines, runs the entry on each case, and asks
-the spec, run by the entry itself, whether it gives the same output: for each case, one session
-line `check_sources(...) == CliOutput { ... }` or `run_session(...) == CliOutput { ... }` is
+Mutates the conformance programs and generates session lines, runs the entry on each case with
+check, explore or run, and asks the spec, run by the entry itself, whether it gives the same
+output: for each case, one session line such as `check_sources(...) == CliOutput { ... }` is
 evaluated in spec/ju0/cli.ju. The two agree only if both the entry and its run of the spec are
 right, or both wrong in the same way.
 
@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SPEC = [ROOT / "spec/ju0" / f for f in ("cli.ju", "lexer.ju", "syntax.ju", "eval.ju")]
+SPEC = [ROOT / "spec/ju0" / f for f in ("cli.ju", "lexer.ju", "syntax.ju", "eval.ju", "explore.ju")]
 CORPUS = sorted((ROOT / "tests/conformance").glob("*.ju"))
 PIECES = ["(", ")", "[", "]", "{", "}", ",", ".", ":", "=", "=>", "->", "'", '"', "\n", "  ", "\t", "#",
           "let ", "check ", "if ", "then ", "else ", "match ", "x", "Y", "1", "0", "-", "+", "*", "/", "%",
@@ -72,16 +72,18 @@ def main():
     cases = []
     with tempfile.TemporaryDirectory() as tmp:
         for _ in range(count):
-            checking = rng.random() < 0.5
-            src = mutate(rng, rng.choice(texts)) if checking else rng.choice(texts)
+            mode = rng.choice(["check", "explore", "run"])
+            src = rng.choice(texts)
+            if mode != "run" and rng.random() < 0.7:
+                src = mutate(rng, src)
             pathlib.Path(tmp, "case.ju").write_bytes(src.encode())
-            if checking:
-                code, out, err = run([ju0, "check", "case.ju"], tmp)
-                call = f"check_sources(one(\"case.ju\", {quote(src)}))"
-            else:
+            if mode == "run":
                 lines = session(rng)
                 code, out, err = run([ju0, "run", "case.ju"], tmp, lines)
                 call = f"run_session(one(\"case.ju\", {quote(src)}), {quote(lines)})"
+            else:
+                code, out, err = run([ju0, mode, "case.ju"], tmp)
+                call = f"{mode}_sources(one(\"case.ju\", {quote(src)}))"
             cases.append((call, f"CliOutput {{ exit_code: {code}, stdout: {quote(out)}, stderr: {quote(err)} }}"))
         _, verdicts, err = run([ju0, "run", *SPEC], tmp, "".join(f"{c} == {o}\n" for c, o in cases))
     verdicts = verdicts.splitlines()

@@ -1,0 +1,6 @@
+$ ju0 explore boom.ju
+exit 1
+--- stdout
+FAIL error[E403] division by zero
+  boom()
+traces: 1, failed: 1

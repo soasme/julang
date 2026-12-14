@@ -1,0 +1,37 @@
+module ledger
+
+type Cents = Int where self >= -100
+
+record Entry
+  who: String
+  amount: Cents
+  invariant nonzero: amount != 0
+
+enum Kind { Credit, Debit(Nat), Hold(Option[Nat]) }
+
+state volatile
+  balances: Map[String, Int] = {}
+  holds: Seq[Nat] = []
+
+action post(e: Entry, kind: Kind) -> Int
+  let now = balances.get_or(e.who, 0)
+  let delta = match kind { Credit => e.amount, Debit(fee) => -(e.amount * fee), Hold(_) => 0 }
+  otherwise =>
+    balances' = balances.put(e.who, now + delta)
+    now + delta
+
+action hold(xs: Seq[Nat], tag: Map[String, Bool]) -> Nat
+  when xs.len + holds.len > 4 => holds.len
+  otherwise =>
+    holds' = holds ++ xs
+    holds.len + xs.len
+
+query owes(who: String) -> Int
+  otherwise => balances.get_or(who, 0)
+
+invariant few_holds: holds.len <= 4
+
+invariant bounded: balances.keys.all(k => balances[k] > -1000)
+
+example posting_credits
+  check post(e: Entry { who: "a", amount: 5 }, kind: Credit) == 5

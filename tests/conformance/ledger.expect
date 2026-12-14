@@ -1,0 +1,6 @@
+$ ju0 explore ledger.ju
+exit 1
+--- stdout
+FAIL error[E412] invariant bounded violated
+  post(e: Entry { who: "a", amount: 10 }, kind: Debit(100))
+traces: 14, failed: 1

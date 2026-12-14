@@ -19,13 +19,13 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SPEC = ROOT / "spec/ju0"
 SELF = [["lexer.ju"], ["syntax.ju", "lexer.ju"], ["eval.ju", "lexer.ju", "syntax.ju"],
-        ["cli.ju", "lexer.ju", "syntax.ju", "eval.ju"]]
+        ["explore.ju", "lexer.ju", "syntax.ju", "eval.ju"], ["cli.ju", "lexer.ju", "syntax.ju", "eval.ju", "explore.ju"]]
 SWAPS = [("==", "!="), ("!=", "=="), ("<=", "<"), (">=", ">"), (" < ", " <= "), (" > ", " >= "), ("&&", "||"),
          ("||", "&&"), ("+ 1", "+ 2"), ("- 1", "- 0"), ("true", "false"), ("false", "true"), ("Some(", "None.or(Some(")]
 
 
 def sites(src):
-    for path in sorted((src / "src").glob("*.rs")):
+    for path in sorted((src / "src").rglob("*.rs")):
         lines = path.read_text().split("\n")
         for i, line in enumerate(lines):
             if "#[cfg(test)]" in line:
@@ -34,7 +34,7 @@ def sites(src):
                 continue
             for old, new in SWAPS:
                 for m in re.finditer(re.escape(old), line):
-                    yield path.name, i, m.start(), old, new
+                    yield path, i, m.start(), old, new
 
 
 def gate(ju0, tmp):
@@ -59,7 +59,7 @@ def main():
         chosen = rng.sample(list(sites(work)), count)
         killed = survived = unviable = 0
         for name, i, col, old, new in chosen:
-            path = work / "src" / name
+            path = name
             original = path.read_text()
             lines = original.split("\n")
             lines[i] = lines[i][:col] + new + lines[i][col + len(old):]
@@ -69,7 +69,7 @@ def main():
                 unviable += 1
             elif gate(ju0, tmp):
                 survived += 1
-                print(f"SURVIVED {name}:{i + 1}: {old!r} -> {new!r}: {lines[i].strip()}")
+                print(f"SURVIVED {name.relative_to(work)}:{i + 1}: {old!r} -> {new!r}: {lines[i].strip()}")
             else:
                 killed += 1
             path.write_text(original)

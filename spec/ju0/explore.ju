@@ -1,0 +1,217 @@
+module ju0.explore
+  owners ju_core
+  edition 2027
+  verify standard
+
+use ju0.lexer.{join_sep, lex}
+use ju0.syntax.{TypeRef, Variant, FieldDecl, NamedExpr, parse}
+use ju0.eval.{Program, Value, Entry, FieldValue, Args, TypeInfo, OpInfo, load, bind_params, run_op, coerce, build_record, set_from, map_put, type_home, show, error_message}
+
+const traces: Nat = 100
+
+const steps: Nat = 10
+
+const depth: Nat = 3
+
+const nats: Seq[Nat] = [0, 1, 2, 3, 5, 10, 100]
+
+const ints: Seq[Int] = [0, 1, -1, 2, -2, 10, -10, 100]
+
+const strings: Seq[String] = ["", "a", "b", "ab"]
+
+def next_seed(s: Nat) -> Nat = (s * 6364136223846793005 + 1442695040888963407) % 18446744073709551616
+
+def roll(s: Nat, n: Nat) -> Nat = (next_seed(s) / 4294967296) % n
+
+record Draw
+  value: Value
+  ok: Bool
+  seed: Nat
+
+record Draws
+  values: Seq[Value]
+  ok: Bool
+  seed: Nat
+
+def drawn(v: Value, s: Nat) -> Draw = Draw { value: v, ok: true, seed: next_seed(s) }
+
+def rejected(s: Nat) -> Draw = Draw { value: VBool(false), ok: false, seed: s }
+
+def below(d: Nat) -> Nat = if d == 0 then 0 else d - 1
+
+def copies(t: TypeRef, k: Nat) -> Seq[TypeRef] = if k == 0 then [] else [t] ++ copies(t, k - 1)
+
+def size(s: Nat, d: Nat) -> Nat = if d == 0 then 0 else roll(s, 3)
+
+def gen(p: Program, t: TypeRef, d: Nat, s: Nat) -> Draw =
+  match t.name {
+    "Bool" => drawn(VBool(roll(s, 2) == 1), s),
+    "Nat" => drawn(VInt(nats[roll(s, nats.len)]), s),
+    "Int" => drawn(VInt(ints[roll(s, ints.len)]), s),
+    "String" => drawn(VStr(strings[roll(s, strings.len)]), s),
+    "Seq" => seq_of(gen_all(p, copies(t.args[0], size(s, d)), below(d), next_seed(s), [])),
+    "Set" => set_of(gen_all(p, copies(t.args[0], size(s, d)), below(d), next_seed(s), [])),
+    "Map" => map_of(gen_all(p, copies(t.args[0], size(s, d)), below(d), next_seed(s), []), p, t, below(d)),
+    "Option" => (if d == 0 || roll(s, 2) == 0 then drawn(VCtor("Option", 0, "None", []), s)
+      else wrap("Option", 1, "Some", gen(p, t.args[0], below(d), next_seed(s)))),
+    "Result" => (if roll(s, 2) == 0 then wrap("Result", 0, "Ok", gen(p, t.args[0], below(d), next_seed(s)))
+      else wrap("Result", 1, "Err", gen(p, t.args[1], below(d), next_seed(s)))),
+    _ => gen_user(type_home(p, t.name), t, d, s)
+  }
+
+def gen_all(p: Program, ts: Seq[TypeRef], d: Nat, s: Nat, acc: Seq[Value]) -> Draws =
+  if ts.len == 0 then Draws { values: acc, ok: true, seed: s } else gen_rest(p, ts, d, gen(p, ts[0], d, s), acc)
+
+def gen_rest(p: Program, ts: Seq[TypeRef], d: Nat, x: Draw, acc: Seq[Value]) -> Draws =
+  if x.ok then gen_all(p, ts.slice(1, ts.len), d, x.seed, acc ++ [x.value]) else Draws { values: acc, ok: false, seed: x.seed }
+
+def seq_of(xs: Draws) -> Draw = Draw { value: VSeq(xs.values), ok: xs.ok, seed: xs.seed }
+
+def set_of(xs: Draws) -> Draw = Draw { value: VSet(set_from(xs.values)), ok: xs.ok, seed: xs.seed }
+
+def map_of(keys: Draws, p: Program, t: TypeRef, d: Nat) -> Draw =
+  let values = gen_all(p, copies(t.args[1], keys.values.len), d, keys.seed, [])
+  Draw { value: VMap(entries(keys.values, values.values, 0, [])), ok: keys.ok && values.ok, seed: values.seed }
+
+def entries(ks: Seq[Value], vs: Seq[Value], i: Nat, acc: Seq[Entry]) -> Seq[Entry] =
+  if i >= ks.len then acc else entries(ks, vs, i + 1, map_put(acc, ks[i], vs[i]))
+
+def wrap(owner: String, i: Nat, n: String, x: Draw) -> Draw = Draw { value: VCtor(owner, i, n, [x.value]), ok: x.ok, seed: x.seed }
+
+def gen_user(p: Program, t: TypeRef, d: Nat, s: Nat) -> Draw =
+  match p.types.get(t.name) {
+    Some(AliasType(base, _)) => checked(p, t, gen(p, base, d, s)),
+    Some(RecordType(decls, invs)) => record_of(p, t.name, decls, invs, gen_all(p, decls.map(f => f.ty), below(d), s, [])),
+    Some(EnumType(vs)) => variant_of(p, t.name, vs, pickable(vs, d), d, s),
+    None => rejected(s)
+  }
+
+def checked(p: Program, t: TypeRef, x: Draw) -> Draw =
+  Draw { value: x.value, ok: x.ok && coerce(p, t, x.value).is_ok, seed: x.seed }
+
+def record_of(p: Program, n: String, decls: Seq[FieldDecl], invs: Seq[NamedExpr], xs: Draws) -> Draw =
+  let fields = fields_of(decls, xs.values, 0, [])
+  match build_record(p, n, decls, invs, [], fields) {
+    Ok(v) => Draw { value: v, ok: xs.ok, seed: xs.seed },
+    Err(_) => rejected(xs.seed)
+  }
+
+def fields_of(decls: Seq[FieldDecl], vs: Seq[Value], i: Nat, acc: Seq[FieldValue]) -> Seq[FieldValue] =
+  if i >= vs.len then acc else fields_of(decls, vs, i + 1, acc ++ [FieldValue { name: decls[i].name, value: vs[i] }])
+
+def pickable(vs: Seq[Variant], d: Nat) -> Seq[Variant] =
+  let leaves = vs.filter(v => v.payload.len == 0)
+  if d == 0 && leaves.len > 0 then leaves else vs
+
+def variant_of(p: Program, n: String, vs: Seq[Variant], from: Seq[Variant], d: Nat, s: Nat) -> Draw =
+  let v = from[roll(s, from.len)]
+  let xs = gen_all(p, v.payload, below(d), next_seed(s), [])
+  Draw { value: VCtor(n, vs.index_of(v).unwrap(), v.name, xs.values), ok: xs.ok, seed: xs.seed }
+
+record Call
+  op: String
+  args: Seq[FieldValue]
+
+record Found
+  calls: Seq[Call]
+  error: String
+
+record Traced
+  found: Option[Found]
+  traces: Nat
+
+record Walk
+  found: Option[Found]
+  seed: Nat
+
+record Step
+  call: Option[Call]
+  st: Map[String, Value]
+  error: Option[String]
+  seed: Nat
+
+def call_text(c: Call) -> String = c.op ++ "(" ++ join_sep(c.args.map(a => a.name ++ ": " ++ show(a.value)), ", ") ++ ")"
+
+def op_of(p: Program, n: String) -> OpInfo = p.ops.get(n).unwrap()
+
+def run_call(p: Program, c: Call, st: Map[String, Value]) -> Result[Map[String, Value], String] =
+  match bind_params(p, c.op, op_of(p, c.op).params, Args { values: c.args.map(a => a.value), names: [], named: false, st }) {
+    Err(_) => Ok(st),
+    Ok(env) => (match run_op(p, c.op, op_of(p, c.op), env, st) {
+      Ok(o) => Ok(o.st),
+      Err(x) => Err(error_message(x))
+    })
+  }
+
+def step(p: Program, names: Seq[String], st: Map[String, Value], s: Nat) -> Step =
+  let n = names[roll(s, names.len)]
+  let xs = gen_all(p, op_of(p, n).params.map(q => q.ty), depth, next_seed(s), [])
+  let c = Call { op: n, args: fields_of(op_of(p, n).params.map(q => FieldDecl { name: q.name, ty: q.ty }), xs.values, 0, []) }
+  (if !xs.ok then Step { call: None, st, error: None, seed: xs.seed }
+  else match run_call(p, c, st) {
+    Ok(st2) => Step { call: Some(c), st: st2, error: None, seed: xs.seed },
+    Err(msg) => Step { call: Some(c), st, error: Some(msg), seed: xs.seed }
+  })
+
+def walk(p: Program, names: Seq[String], st: Map[String, Value], k: Nat, calls: Seq[Call], s: Nat) -> Walk =
+  if k >= steps then Walk { found: None, seed: s } else walk_on(p, names, k, calls, step(p, names, st, s))
+
+def walk_on(p: Program, names: Seq[String], k: Nat, calls: Seq[Call], x: Step) -> Walk =
+  let made = calls ++ (match x.call { Some(c) => [c], None => [] })
+  match x.error {
+    Some(msg) => Walk { found: Some(Found { calls: made, error: msg }), seed: x.seed },
+    None => walk(p, names, x.st, k + 1, made, x.seed)
+  }
+
+def search(p: Program, names: Seq[String], t: Nat, s: Nat) -> Traced =
+  if t >= traces || names.len == 0 then Traced { found: None, traces: t } else search_on(p, names, t, walk(p, names, p.initial, 0, [], s))
+
+def search_on(p: Program, names: Seq[String], t: Nat, w: Walk) -> Traced =
+  match w.found {
+    Some(f) => Traced { found: Some(shrink(p, f, 0)), traces: t + 1 },
+    None => search(p, names, t + 1, next_seed(w.seed))
+  }
+
+def replay(p: Program, calls: Seq[Call], st: Map[String, Value], done: Seq[Call]) -> Option[Found] =
+  (if calls.len == 0 then None
+  else match run_call(p, calls[0], st) {
+    Ok(st2) => replay(p, calls.slice(1, calls.len), st2, done ++ [calls[0]]),
+    Err(msg) => Some(Found { calls: done ++ [calls[0]], error: msg })
+  })
+
+def without(xs: Seq[Call], i: Nat) -> Seq[Call] = xs.slice(0, i) ++ xs.slice(i + 1, xs.len)
+
+def shrink(p: Program, f: Found, i: Nat) -> Found =
+  if i >= f.calls.len then f else shrink_on(p, f, i, replay(p, without(f.calls, i), p.initial, []))
+
+def shrink_on(p: Program, f: Found, i: Nat, shorter: Option[Found]) -> Found =
+  if shorter.any(g => g.error == f.error) then shrink(p, shorter.unwrap(), 0) else shrink(p, f, i + 1)
+
+def explore(p: Program) -> Traced = search(p, p.ops.keys.to_seq, 0, 1)
+
+def explored(src: String) -> Traced = explore(load([parse(lex(src).unwrap()).unwrap()]).unwrap())
+
+const guarded_src: String = "module m\nstate volatile\n  n: Nat = 0\naction add(by: Nat) -> Nat\n  when n + by <= 10 =>\n    n' = n + by\n    n'\n  otherwise => n\ninvariant small: n <= 10\n"
+
+const leaky_src: String = "module m\nstate volatile\n  n: Nat = 0\naction add(by: Nat) -> Nat\n  otherwise =>\n    n' = n + by\n    n'\ninvariant small: n <= 10\n"
+
+const dividing_src: String = "module m\nstate volatile\n  n: Nat = 1\naction bump() -> Nat\n  otherwise =>\n    n' = n + 1\n    n'\nquery div(by: Nat) -> Nat\n  otherwise => n / by\n"
+
+def stuck(p: Program, f: Found, i: Nat) -> Bool =
+  i >= f.calls.len || (!replay(p, without(f.calls, i), p.initial, []).any(g => g.error == f.error) && stuck(p, f, i + 1))
+
+example guarded_actions_keep_invariants
+  check explored(guarded_src) == Traced { found: None, traces: 100 }
+
+example invariants_are_searched
+  check explored(leaky_src).found.map(f => f.error) == Some("error[E412] invariant small violated")
+
+example no_call_of_a_shrunk_trace_can_go
+  let p = load([parse(lex(leaky_src).unwrap()).unwrap()]).unwrap()
+  check explore(p).found.all(f => stuck(p, f, 0))
+
+example failing_calls_shrink_to_themselves
+  check explored(dividing_src).found == Some(Found { calls: [Call { op: "div", args: [FieldValue { name: "by", value: VInt(0) }] }], error: "error[E403] division by zero" })
+
+example the_seed_steps_deterministically
+  check next_seed(1) == 7806831264735756412 && roll(1, 7) == 2

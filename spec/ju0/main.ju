@@ -3,7 +3,7 @@ module ju0.main
   edition 2027
   verify standard
 
-use ju0.cli.{Source, check_sources, run_session}
+use ju0.cli.{Source, check_sources, run_session, explore_sources}
 
 uses fs: Fs, stdin: Stdin
 
@@ -19,4 +19,9 @@ surface cli ju0
     call run_session(sources, input)
     on out => exit out.exit_code stdout out.stdout stderr out.stderr
 
-  otherwise => exit 64 stderr "usage: ju0 check <file>... | ju0 run <file>...\n"
+  command "explore <files...>"
+    let sources = fs.read_sources(files) else missing => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
+    call explore_sources(sources)
+    on out => exit out.exit_code stdout out.stdout stderr out.stderr
+
+  otherwise => exit 64 stderr "usage: ju0 check <file>... | ju0 run <file>... | ju0 explore <file>...\n"

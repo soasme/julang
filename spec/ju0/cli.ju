@@ -6,6 +6,7 @@ module ju0.cli
 use ju0.lexer.{Pos, LexError, LexErrorKind, lex, join, nat_text}
 use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text}
 use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, load, eval, run_check, show, error_message, error_text}
+use ju0.explore.{Traced, explore, call_text}
 
 record CliOutput
   exit_code: Nat
@@ -113,6 +114,22 @@ def check_sources(ss: Seq[Source]) -> CliOutput =
   match load_sources(ss) {
     Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
     Ok(p) => report(p)
+  }
+
+def explore_report(t: Traced) -> CliOutput =
+  match t.found {
+    None => CliOutput { exit_code: 0, stdout: "traces: " ++ nat_text(t.traces) ++ ", failed: 0\n", stderr: "" },
+    Some(f) => CliOutput {
+      exit_code: 1,
+      stdout: "FAIL " ++ f.error ++ "\n" ++ join(f.calls.map(c => "  " ++ call_text(c) ++ "\n")) ++ "traces: " ++ nat_text(t.traces) ++ ", failed: 1\n",
+      stderr: ""
+    }
+  }
+
+def explore_sources(ss: Seq[Source]) -> CliOutput =
+  match load_sources(ss) {
+    Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
+    Ok(p) => explore_report(explore(p))
   }
 
 def split_from(cs: Seq[String], i: Nat, cur: String, acc: Seq[String]) -> Seq[String] =
@@ -250,6 +267,16 @@ const context_src: String = lines([
   "example sneaky_fails",
   "  check sneaky() == 1"
 ])
+
+example exploring_finds_no_failure
+  check explore_sources(one("counter.ju", counter_src)) == CliOutput { exit_code: 0, stdout: "traces: 100, failed: 0\n", stderr: "" }
+
+example exploring_reports_a_failing_trace
+  check explore_sources(one("boom.ju", "module boom\nquery boom() -> Nat\n  otherwise => 1 / 0\n")) == CliOutput {
+    exit_code: 1,
+    stdout: "FAIL error[E403] division by zero\n  boom()\ntraces: 1, failed: 1\n",
+    stderr: ""
+  }
 
 example passing_examples_exit_zero
   check check_sources(one("counter.ju", counter_src)) == CliOutput {

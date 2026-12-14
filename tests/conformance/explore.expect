@@ -1,0 +1,4 @@
+$ ju0 explore counter.ju
+exit 0
+--- stdout
+traces: 100, failed: 0
