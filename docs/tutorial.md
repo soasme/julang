@@ -164,6 +164,21 @@ boundaries: 5, unpinned: 5
 
 Under each boundary is the shortest trace ju0 found that tells the spec from the changed one: what its last call gives now, and what it could give. The fourth `add` gives 3 because the cart is full; with `>` it would give 4. An example at a boundary pins it, and the trace is that example almost written: one that adds a fourth line and checks that the cart still has 3 pins both the guard of `add` and its comparison. A boundary with no trace, like `total() <= 30` here, is one no trace of 10 calls tells apart. It may change nothing at all, or it may need a longer trace.
 
+## Reviewing a change
+
+Say a change to the cart drops the guard `when lines.len >= 3 => lines.len` from `add`, and saves the result as `cart_new.ju`. `ju0 diff` shows what the change does, not which lines it touches. It runs the old examples on the new spec, and searches for the shortest trace that gives something else:
+
+```
+$ ju0 diff cart.ju cart_new.ju
+changed trace:
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0)
+  add(item: "", qty: 0) gave 3, now gives 4
+```
+
+No old example notices the change, but the fourth `add` used to give 3 and now gives 4. Whether that is the intended change is a question for the reviewer, and the trace is the evidence.
+
 ## Generic types
 
 Records, enums and defs can take type parameters:
