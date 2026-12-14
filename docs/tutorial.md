@@ -1,0 +1,128 @@
+# Writing a spec
+
+This page walks through one small spec, a shopping cart, with ju0. Every output shown is what ju0 prints. For what each form means, see [ju0](ju0.md). For why the language is built this way, see the [design](design.md).
+
+## Data
+
+```ju
+module cart
+
+type Qty = Nat where self <= 10
+
+record Line
+  item: String
+  qty: Qty
+```
+
+`Qty` is a `Nat` of at most 10. The refinement is checked wherever a value crosses a boundary: a parameter, a result, a field or a state variable. A `Line` with `qty: 11` can't exist.
+
+## State and actions
+
+```ju
+state volatile
+  lines: Seq[Line] = []
+
+action add(item: String, qty: Qty) -> Nat
+  when lines.len >= 3 => lines.len
+  otherwise =>
+    lines' = lines ++ [Line { item, qty }]
+    lines'.len
+
+query total() -> Nat
+  otherwise => count(lines)
+
+def count(ls: Seq[Line]) -> Nat = if ls.len == 0 then 0 else ls[0].qty + count(ls.slice(1, ls.len))
+```
+
+An action takes the first arm whose guard holds. `lines'` is the value of `lines` after the step. A query reads state and changes nothing, and a `def` is pure: it can't read state at all. ju0 refuses a spec that breaks these rules when it loads it, before anything runs.
+
+## What must always hold
+
+```ju
+invariant small: total() <= 30
+
+theorem counts_add_up:
+  forall ls: Seq[Line]: count(ls) <= 10 * ls.len
+```
+
+An invariant is checked after every action step. A theorem is a claim about every value of its types.
+
+## Examples
+
+```ju
+example adding_counts
+  check add(item: "tea", qty: 2) == 1
+  check add(item: "jam", qty: 3) == 2
+  check total() == 5
+```
+
+Each example starts from the initial state and runs its checks in order.
+
+```
+$ ju0 check cart.ju
+skip counts_add_up
+ok   adding_counts
+examples: 1, failed: 0
+```
+
+ju0 has no prover, so `check` skips the theorem.
+
+## Driving it by hand
+
+`ju0 run` reads one line at a time: an expression, an action call, or a `let`.
+
+```
+$ printf 'add(item: "tea", qty: 4)\nlet n = total()\nadd(item: "x", qty: 11)\n' | ju0 run cart.ju
+= 1
+n = 4
+! error[E411] value 11 violates the refinement of Qty
+```
+
+## Looking for bugs no example covers
+
+`ju0 explore` tests each theorem on drawn values, then runs random traces of the actions and queries, looking for a broken invariant or a failing call.
+
+```
+$ ju0 explore cart.ju
+ok   counts_add_up
+theorems: 1, failed: 0
+traces: 100, failed: 0
+```
+
+Delete the guard `when lines.len >= 3 => lines.len`, and the one example still passes. Exploring finds the bug:
+
+```
+$ ju0 explore cart.ju
+ok   counts_add_up
+FAIL error[E412] invariant small violated
+  add(item: "", qty: 10)
+  add(item: "", qty: 3)
+  add(item: "", qty: 10)
+  add(item: "", qty: 3)
+  add(item: "", qty: 3)
+  add(item: "", qty: 2)
+theorems: 1, failed: 0
+traces: 6, failed: 1
+```
+
+The trace is shrunk before it's printed: calls are dropped, and arguments made smaller, while the same error remains. A false theorem gets a shrunk counterexample the same way. With `xs: Seq[Nat]` instead of `Seq[Line]`, nothing bounds the elements, and:
+
+```
+FAIL bounded: counterexample
+  xs: [100]
+```
+
+The random choices come from a fixed seed, so every run, and every implementation of ju0, finds the same trace.
+
+## Generic types
+
+Records, enums and defs can take type parameters:
+
+```ju
+record Box[T]
+  item: T
+
+def unbox[T](b: Box[T]) -> T = b.item
+```
+
+Inside `unbox`, `T` accepts anything. Where a boundary names an applied type such as `Box[Nat]`, the fields are checked against it.

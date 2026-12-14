@@ -44,6 +44,8 @@ theorems: 0, failed: 0
 traces: 100, failed: 0
 ```
 
+[Writing a spec](docs/tutorial.md) walks through a small spec, from data to finding a bug no example covers.
+
 ## Install
 
 Download ju0 for your platform from the [latest release](https://github.com/soasme/julang/releases/latest):
