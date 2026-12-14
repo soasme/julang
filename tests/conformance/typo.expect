@@ -1,0 +1,4 @@
+$ ju0 check typo.ju
+exit 2
+--- stderr
+error[E315] typo.ju: def twice uses unknown name y

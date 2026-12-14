@@ -48,7 +48,7 @@ def static_code(e: StaticError) -> String =
     DuplicateName(_) => "E301", UnknownType(_) => "E302", TypeArity(_) => "E303", AssignInQuery(_) => "E304",
     AssignToNonState(_) => "E305", DoubleAssign(_) => "E306", ConstFailed(_, _) => "E307", StateInitFailed(_, _) => "E308",
     InitialInvariantFailed(_) => "E309", UnknownModule(_) => "E310", NotImportable(_, _) => "E311", ModuleCycle(_) => "E312",
-    DuplicateModule(_) => "E313", EffectBreach(_, _, _) => "E314"
+    DuplicateModule(_) => "E313", EffectBreach(_, _, _) => "E314", UnknownName(_, _) => "E315"
   }
 
 def static_text(e: StaticError) -> String =
@@ -66,7 +66,8 @@ def static_text(e: StaticError) -> String =
     NotImportable(m, n) => n ++ " is not a type, const or def of " ++ m,
     ModuleCycle(n) => "module " ++ n ++ " is in a use cycle",
     DuplicateModule(n) => "module " ++ n ++ " is given twice",
-    EffectBreach(what, kind, n) => what ++ " cannot use " ++ kind ++ " " ++ n
+    EffectBreach(what, kind, n) => what ++ " cannot use " ++ kind ++ " " ++ n,
+    UnknownName(what, n) => what ++ " uses unknown name " ++ n
   }
 
 def static_message(file: String, e: StaticError) -> String =
@@ -330,6 +331,12 @@ example defs_cannot_read_state
     stdout: "",
     stderr: "error[E314] m.ju: def twice cannot use state n\n"
   }
+
+example actions_cannot_step_others
+  check check_sources(one("m.ju", "module m\nstate volatile\n  n: Nat = 0\naction a() -> Nat\n  otherwise => n\naction b() -> Nat\n  otherwise => a()\n")).stderr == "error[E314] m.ju: action b cannot use action a\n"
+
+example typos_are_found_before_running
+  check check_sources(one("m.ju", "module m\ndef twice(x: Nat) -> Nat = x + y\n")).stderr == "error[E315] m.ju: def twice uses unknown name y\n"
 
 example locals_shadow_state
   check check_sources(one("m.ju", "module m\nstate volatile\n  n: Nat = 0\ndef twice(n: Nat) -> Nat = [1].map(n => n + 1)[0] + n\n")).exit_code == 0

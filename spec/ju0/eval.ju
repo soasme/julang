@@ -44,7 +44,7 @@ enum StaticError {
   AssignInQuery(String), AssignToNonState(String), DoubleAssign(String),
   ConstFailed(String, EvalError), StateInitFailed(String, EvalError), InitialInvariantFailed(String),
   UnknownModule(String), NotImportable(String, String), ModuleCycle(String), DuplicateModule(String),
-  EffectBreach(String, String, String)
+  EffectBreach(String, String, String), UnknownName(String, String)
 }
 
 enum TypeInfo { AliasType(TypeRef, Option[Expr]), RecordType(Seq[FieldDecl], Seq[NamedExpr]), EnumType(Seq[Variant]) }
@@ -347,7 +347,7 @@ def item_uses(i: Item) -> Seq[Uses] =
     IConst(n, _, e) => [Uses { what: "const " ++ n, names: free_names(e, []), pure: true }],
     IDef(n, ps, _, b) => [Uses { what: "def " ++ n, names: body_names(b, ps.map(q => q.name)), pure: true }],
     IState(_, vs) => vs.map(v => Uses { what: "state " ++ v.name, names: free_names(v.init, []), pure: true }),
-    IOp(QueryOp, n, ps, _, lets, arms) => [Uses { what: "query " ++ n, names: op_names(lets, arms, ps.map(q => q.name)), pure: false }],
+    IOp(k, n, ps, _, lets, arms) => [Uses { what: (if k == QueryOp then "query " else "action ") ++ n, names: op_names(lets, arms, ps.map(q => q.name)), pure: false }],
     IInvariant(v) => [Uses { what: "invariant " ++ v.name, names: free_names(v.expr, []), pure: false }],
     IDeclared(n, ps, _, e) => [Uses { what: "def " ++ n, names: free_names(e, ps.map(q => q.name) ++ ["result"]), pure: true }],
     ITheorem(n, e) => [Uses { what: "theorem " ++ n, names: free_names(e, []), pure: true }],
@@ -364,17 +364,24 @@ def effect_kind(m: Module, n: String) -> String =
 def effect_error(m: Module, u: Uses) -> Option[StaticError] =
   u.names.filter(n => effect_kind(m, n) == "action" || (u.pure && effect_kind(m, n) != "")).get(0).map(n => EffectBreach(u.what, effect_kind(m, n), n))
 
+def name_error(known: Seq[String], u: Uses) -> Option[StaticError] =
+  u.names.filter(n => !known.contains(n)).get(0).map(n => UnknownName(u.what, n))
+
 def static_error(m: Module, im: Imported) -> Option[StaticError] =
   let types = builtin_types ++ flat(m.items.map(i => type_names(i))) ++ im.types
+  let ctors = ["None", "Some", "Ok", "Err"] ++ flat(m.items.map(i => ctor_names(i))) ++ im.ctors
+  let values = flat(m.items.map(i => value_names(i))) ++ im.values
+  let uses = flat_uses(m.items.map(i => item_uses(i)))
   first_some([
     first_duplicate(types).map(n => DuplicateName(n)),
-    first_duplicate(["None", "Some", "Ok", "Err"] ++ flat(m.items.map(i => ctor_names(i))) ++ im.ctors).map(n => DuplicateName(n)),
-    first_duplicate(flat(m.items.map(i => value_names(i))) ++ im.values).map(n => DuplicateName(n)),
+    first_duplicate(ctors).map(n => DuplicateName(n)),
+    first_duplicate(values).map(n => DuplicateName(n)),
     first_duplicate(flat(m.items.map(i => invariant_names(i)))).map(n => DuplicateName(n)),
     first_duplicate(flat(m.items.map(i => check_names(i)))).map(n => DuplicateName(n)),
     first_some(m.items.map(i => item_shape_error(types, i))),
     first_some(m.items.map(i => item_assign_error(state_names(m), i))),
-    first_some(flat_uses(m.items.map(i => item_uses(i))).map(u => effect_error(m, u)))
+    first_some(uses.map(u => name_error(ctors ++ values, u))),
+    first_some(uses.map(u => effect_error(m, u)))
   ])
 
 def flat_uses(xss: Seq[Seq[Uses]]) -> Seq[Uses] =

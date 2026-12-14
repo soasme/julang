@@ -112,7 +112,8 @@ After that, ju1 is specified in JuLang, materialized by agents, and checked by j
 ## Decisions the spec makes
 
 These are deliberate choices. They're listed here because the spec can't carry prose.
-- **Effects are checked when a spec loads, not when it runs.** A `def`, a `const`, a state initializer, a refinement, a record invariant, an `ensures` or a theorem is pure. It may not use state, a query or an action. A query or a top-level invariant reads state, so it may not use an action. Only action bodies, examples and session lines may call actions. A breach is error E314, before any example runs, as a compiler refuses an undeclared effect. The kind of item is its effect declaration, so there is no separate `needs` list to keep in sync.
+- **Effects are checked when a spec loads, not when it runs.** A `def`, a `const`, a state initializer, a refinement, a record invariant, an `ensures` or a theorem is pure. It may not use state, a query or an action. An action, a query or a top-level invariant reads state, so it may not use an action. Only examples and session lines may call actions. A breach is error E314, before any example runs, as a compiler refuses an undeclared effect. The kind of item is its effect declaration, so there is no separate `needs` list to keep in sync.
+- **Names are resolved when a spec loads.** A name in a type, record, const, def, state, action, query, invariant or theorem that is not a local, a constructor, or a value of the module or one it uses is error E315. Examples are tests, so a name they get wrong fails only that example, at run time, with E401.
 - **Examples are indented blocks**, like every other block. Braces join lines in the lexer, so a braced example couldn't separate its statements.
 - **`match` uses braces and commas** (`match s { A => 1, B => 2 }`), so a match works inside any expression, including lambdas and arguments.
 - **A zero-argument method can be called without parentheses** (`xs.len`, `m.keys`).
