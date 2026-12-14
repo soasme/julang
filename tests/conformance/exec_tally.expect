@@ -1,0 +1,26 @@
+$ ju0 exec tally.ju -- add 3
+exit 0
+--- stdout
+total 3
+$ ju0 exec tally.ju -- add 4
+exit 0
+--- stdout
+total 7
+$ ju0 exec tally.ju -- runs
+exit 1
+$ ju0 exec tally.ju -- add x
+exit 64
+--- stderr
+not a number: x
+$ ju0 exec tally.ju --
+exit 64
+--- stderr
+usage: ju0 check <file>... | ju0 run <file>... | ju0 exec <file>... -- <arg>... | ju0 explore <file>... | ju0 boundaries <file>... | ju0 pin <file>... | ju0 diff <old> <new> <file>... | ju0 fmt <file>
+$ ju0 exec tally.ju -- add 2
+exit 0
+--- stdout
+total 9
+$ ju0 exec tally.ju -- runs now
+exit 64
+--- stderr
+usage: tally add <n> | tally runs

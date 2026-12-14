@@ -1,0 +1,4 @@
+$ ju0 exec counter.ju -- inc
+exit 2
+--- stderr
+error[E317] counter.ju: module counter has no surface to run

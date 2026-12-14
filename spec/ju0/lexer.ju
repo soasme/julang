@@ -28,10 +28,10 @@ record LexError
   pos: Pos
 
 const keywords: Set[String] = {
-  "action", "advance", "check", "const", "def", "durable", "edition", "else", "ensures",
+  "action", "advance", "check", "command", "const", "def", "durable", "edition", "else", "ensures",
   "enum", "example", "exists", "false", "forall", "if", "in", "invariant",
   "let", "match", "module", "otherwise", "owners", "property", "query", "reach", "record",
-  "repeat", "state", "step", "then", "theorem", "true", "type", "use", "uses", "verify",
+  "repeat", "state", "step", "surface", "then", "theorem", "true", "type", "use", "uses", "verify",
   "volatile", "when", "where"
 }
 

@@ -22,7 +22,7 @@ The input language, called the ju0 subset here:
 - `type` aliases with `where` refinements, `record` with fields and invariants, `enum` with payloads, `const`;
 - type parameters on records, enums and defs: `record Box[T]`, `enum Tree[T] { Leaf, Node(T) }`, `def unbox[T](b: Box[T]) -> T`;
 - `def` with an inline expression or an indented block of `let`s ending in an expression;
-- `state volatile` and `state durable` (the same in ju0, since ju0 has no crashes);
+- `state volatile` and `state durable`, which differ only to `ju0 exec`: a run starts with each volatile variable at its initial value, and with each durable one where the last run left it;
 - `action` and `query` with `let`s and `when … =>` arms, and primed assignments in arm blocks;
 - top-level `invariant`, checked after every action step;
 - `step property`, also checked after every action step, which relates the state before it to the state after: `x` is a state variable's value before the step and `x'` its value after, and a query reads the state before. A violation is error E422;
@@ -30,6 +30,7 @@ The input language, called the ju0 subset here:
 - holes: `?name` stands for an expression not decided yet. `ju0 check` lists each hole and the item it is in. Reaching one is error E423, which shows the values in scope, such as `hole ?full reached with by = 3, n = 0`. Exploring shrinks a trace to the shortest way to reach it, and skips a theorem that needs it;
 - a clock: `uses clock: Clock` declares one, and `clock.now()` reads the time, an `Int` that starts at 0. Actions, queries, invariants and step properties can read it; defs, types and record invariants can't, as with state (E314). Time moves only when an example, or a line of a `ju0 run` session, says `advance n`, for a Nat `n`; `advance` in a module without a clock is error E424. `ju0 explore` draws `advance` steps between the calls of a trace, so a trace can show how much time passed. ju0 has no other capabilities, and a module has at most one clock;
 - `use a.b.{x, Y}` and `use a.b.x`, which bring types, consts and defs of another module into scope; using an enum brings its constructors;
+- a `surface cli`, below;
 - expressions: integers, strings, booleans, names, calls with positional or named arguments, fields, indexing, unary and binary operators, lambdas, `if … then … else`, `match … { … }`, record literals with `..base` updates, sequence and set literals, and `{}`.
 
 Built-in methods, each defined in `eval.ju` (a method without arguments can drop its parentheses):
@@ -48,7 +49,29 @@ ju0 also reads the parts of the precision layer it can't run, so a spec that use
 - `forall` and `exists` parse anywhere a lambda can stand, and evaluating one is error E420;
 - a `theorem` needs a prover, so `ju0 check` lists it as `skip <name>`, and `ju0 explore` tests it on drawn values.
 
-Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces and budgets. When a spec loads, ju0 checks its names, effects, type names and arities, and assignments. It checks the types of values only at boundaries (parameters, results, fields, state and constants), not statically.
+Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces other than `cli`, and budgets. When a spec loads, ju0 checks its names, effects, type names and arities, and assignments. It checks the types of values only at boundaries (parameters, results, fields, state and constants), not statically.
+
+A `surface cli` is the spec of a command-line program, run once per call:
+
+```ju
+surface cli tally
+  command "add <n>"
+    let Some(k) = digits(n) else None => exit 64 stderr "not a number: " ++ n ++ "\n"
+    call add(k)
+    on t => exit 0 stdout "total " ++ text(t) ++ "\n"
+  command "runs"
+    call seen()
+    on 0 => exit 1
+    on r => exit 0 stdout text(r)
+```
+
+- The first command whose usage fits the arguments runs. A usage is words separated by single spaces: the first is the command's name, a word like `add` must be given as it is, `<n>` binds one argument as a `String`, and `<ns...>` binds one or more as a `Seq[String]`, up to the next plain word. A usage that doesn't follow these rules is error E316.
+- A command's `let`s run in order. `let P = e` binds the names in pattern `P`. When the value doesn't fit `P`, the arm after `else` replies instead; with no arm that fits, it is error E409.
+- `call e` evaluates `e`, which may call actions, and the first `on` arm whose pattern fits its value replies.
+- A reply is `exit e`, then optionally `stdout e` and `stderr e`: an exit code in 0..255 (error E425 otherwise) and the exact text of each stream.
+- When no command fits, the `otherwise` reply runs, or, without one, exit 64 with the usage of every command on stderr.
+
+`ju0 exec <files...> -- <args...>` runs one call of the first file's surface: error E317 if it has none. ju0 keeps durable state in `.ju0-store` in the current directory: it holds the arguments of every run that ended without an error, and each run replays them before its own. That is slow, and obviously correct; a cache entry for the same spec may keep its state any way it likes. A run that ends in an error exits 2, prints the error, and changes no state.
 
 A `ju0 run` session line `reach goal` asks the spec a question: which calls, from the session's state, make `goal` true? `goal` is a `Bool` expression over state, as an invariant is. ju0 explores with `goal`'s negation as the only invariant, drawing calls to actions only, since queries can't change state, and adds the goal's literals to the pools, so `reach "abc" in links` can draw `"abc"`. It tries traces of 1 call, then 2, and so on up to 10, and prints the first it finds, shrunk, under `reached`. A goal that holds already is `reached` with no calls. A call that fails on the way is printed as an error, with the trace that led to it. When no trace reaches the goal, ju0 says so; the search is random, so that is no proof the goal can't be reached. The session's state stays as it was.
 

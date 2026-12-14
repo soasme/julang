@@ -38,6 +38,13 @@ def split_from(cs: Seq[String], i: Nat, cur: String, acc: Seq[String]) -> Seq[St
 
 def split_lines(s: String) -> Seq[String] = split_from(s.chars, 0, "", [])
 
+def split_on(cs: Seq[String], sep: String, i: Nat, cur: String, acc: Seq[String]) -> Seq[String] =
+  (if i >= cs.len then acc ++ [cur]
+  else if cs[i] == sep then split_on(cs, sep, i + 1, "", acc ++ [cur])
+  else split_on(cs, sep, i + 1, cur ++ cs[i], acc))
+
+def split(s: String, sep: String) -> Seq[String] = split_on(s.chars, sep, 0, "", [])
+
 def is_blank(l: String) -> Bool = l.chars.all(c => c == " ")
 
 example characters_have_classes
@@ -62,3 +69,6 @@ example texts_split_into_lines
   check split_lines("") == [] && split_lines("a") == ["a"] && split_lines("a\n") == ["a"]
   check split_lines("a\n\nb") == ["a", "", "b"]
   check is_blank("") && is_blank("  ") && !is_blank(" a")
+
+example splitting_keeps_every_piece
+  check split("a b", " ") == ["a", "b"] && split("", " ") == [""] && split("a  b ", " ") == ["a", "", "b", ""]

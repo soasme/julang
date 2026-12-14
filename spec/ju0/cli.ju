@@ -3,11 +3,11 @@ module ju0.cli
   edition 2027
   verify standard
 
-use std.text.{join, join_sep, lines, nat_text, split_lines, is_blank}
+use std.text.{join, join_sep, lines, nat_text, split_lines, is_blank, quote}
 use std.seq.{flat, distinct}
-use ju0.lexer.{Pos, LexError, LexErrorKind, lex}
+use ju0.lexer.{Pos, LexError, LexErrorKind, TokenKind, lex}
 use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text, fmt}
-use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, EvalError, load, eval, advanced, run_check, show, error_message, error_text}
+use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, EvalError, Surface, load, eval, advanced, run_check, show, error_message, error_text, serve}
 use ju0.explore.{Traced, Tried, Boundary, Told, Found, Rival, Change, is_error, explore, tried, told, call_text, boundaries, reaching, steps}
 
 record CliOutput
@@ -50,7 +50,8 @@ def static_code(e: StaticError) -> String =
     DuplicateName(_) => "E301", UnknownType(_) => "E302", TypeArity(_) => "E303", AssignInQuery(_) => "E304",
     AssignToNonState(_) => "E305", DoubleAssign(_) => "E306", ConstFailed(_, _) => "E307", StateInitFailed(_, _) => "E308",
     InitialInvariantFailed(_) => "E309", UnknownModule(_) => "E310", NotImportable(_, _) => "E311", ModuleCycle(_) => "E312",
-    DuplicateModule(_) => "E313", EffectBreach(_, _, _) => "E314", UnknownName(_, _) => "E315"
+    DuplicateModule(_) => "E313", EffectBreach(_, _, _) => "E314", UnknownName(_, _) => "E315",
+    BadUsage(_) => "E316", NoSurface(_) => "E317"
   }
 
 def static_text(e: StaticError) -> String =
@@ -69,7 +70,9 @@ def static_text(e: StaticError) -> String =
     ModuleCycle(n) => "module " ++ n ++ " is in a use cycle",
     DuplicateModule(n) => "module " ++ n ++ " is given twice",
     EffectBreach(what, kind, n) => what ++ " cannot use " ++ kind ++ " " ++ n,
-    UnknownName(what, n) => what ++ " uses unknown name " ++ n
+    UnknownName(what, n) => what ++ " uses unknown name " ++ n,
+    BadUsage(u) => "command usage " ++ quote(u) ++ " is malformed",
+    NoSurface(n) => "module " ++ n ++ " has no surface to run"
   }
 
 def static_message(file: String, e: StaticError) -> String =
@@ -251,6 +254,31 @@ def run_session(ss: Seq[Source], input: String) -> CliOutput =
   match load_sources(ss) {
     Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
     Ok(p) => CliOutput { exit_code: 0, stdout: session(p, {}, p.initial, split_lines(input)), stderr: "" }
+  }
+
+record Execd
+  output: CliOutput
+  store: String
+
+def store_line(args: Seq[String]) -> String = join_sep(args.map(a => quote(a)), " ") ++ "\n"
+
+def stored_args(l: String) -> Seq[String] =
+  match lex(l) { Ok(ts) => flat(ts.map(t => match t.kind { TStr(s) => [s], _ => [] })), Err(_) => [] }
+
+def replayed(p: Program, s: Surface, st: Map[String, Value], runs: Seq[String], i: Nat) -> Map[String, Value] =
+  (if i >= runs.len then st
+  else match serve(p, s, st, stored_args(runs[i])) { r => replayed(p, s, (if r.answer.is_ok then r.st else st), runs, i + 1) })
+
+def exec_sources(ss: Seq[Source], store: String, args: Seq[String]) -> Execd =
+  match load_sources(ss) {
+    Err(msg) => Execd { output: CliOutput { exit_code: 2, stdout: "", stderr: msg }, store },
+    Ok(p) => (match p.cli {
+      None => Execd { output: CliOutput { exit_code: 2, stdout: "", stderr: static_message(ss[0].path, NoSurface(join_sep(parse_sources(ss, 0, []).unwrap()[0].header.path, "."))) }, store },
+      Some(s) => (match serve(p, s, replayed(p, s, p.initial, split_lines(store), 0), args).answer {
+        Ok(a) => Execd { output: CliOutput { exit_code: a.exit, stdout: a.stdout, stderr: a.stderr }, store: store ++ store_line(args) },
+        Err(x) => Execd { output: CliOutput { exit_code: 2, stdout: "", stderr: error_message(x) ++ "\n" }, store }
+      })
+    })
   }
 
 def one(path: String, text: String) -> Seq[Source] = [Source { path, text }]
@@ -653,3 +681,52 @@ example theorems_are_skipped
     stdout: "skip sorted_keeps_length\nFAIL declarative_defs_cannot_run: error[E419] sorted is declarative; ju0 cannot run it\nFAIL quantifiers_cannot_run: error[E420] ju0 cannot evaluate forall\nexamples: 2, failed: 2\n",
     stderr: ""
   }
+
+const tally_src: String = lines([
+  "module tally",
+  "state durable",
+  "  total: Nat = 0",
+  "state volatile",
+  "  runs: Nat = 0",
+  "action add(n: Nat) -> Nat",
+  "  otherwise =>",
+  "    total' = total + n",
+  "    runs' = runs + 1",
+  "    total'",
+  "query seen() -> Nat",
+  "  otherwise => runs",
+  "def digits(cs: Seq[String], i: Nat, acc: Nat) -> Option[Nat] =",
+  "  if i >= cs.len then Some(acc) else if cs[i] >= \"0\" && cs[i] <= \"9\" then digits(cs, i + 1, acc * 10 + \"0123456789\".chars.index_of(cs[i]).unwrap()) else None",
+  "def text(n: Nat) -> String = if n < 10 then \"0123456789\".chars[n] else text(n / 10) ++ \"0123456789\".chars[n % 10]",
+  "surface cli tally",
+  "  command \"add <n>\"",
+  "    let Some(k) = (if n == \"\" then None else digits(n.chars, 0, 0)) else None => exit 64 stderr \"not a number: \" ++ n ++ \"\\n\"",
+  "    call add(k)",
+  "    on t => exit 0 stdout \"total \" ++ text(t) ++ \"\\n\"",
+  "  command \"runs\"",
+  "    call seen()",
+  "    on 0 => exit 1",
+  "    on r => exit 0 stdout text(r)"
+])
+
+def tally(store: String, args: Seq[String]) -> Execd = exec_sources(one("tally.ju", tally_src), store, args)
+
+example commands_run_against_durable_state
+  check tally("", ["add", "3"]) == Execd { output: CliOutput { exit_code: 0, stdout: "total 3\n", stderr: "" }, store: "\"add\" \"3\"\n" }
+  check tally("\"add\" \"3\"\n", ["add", "4"]).output.stdout == "total 7\n"
+  check tally("\"add\" \"3\"\n", ["runs"]).output.exit_code == 1
+
+example arguments_that_do_not_decode_get_their_reply
+  check tally("", ["add", "x"]) == Execd { output: CliOutput { exit_code: 64, stdout: "", stderr: "not a number: x\n" }, store: "\"add\" \"x\"\n" }
+  check tally("", ["sub", "1"]).output == CliOutput { exit_code: 64, stdout: "", stderr: "usage: tally add <n> | tally runs\n" }
+  check tally("", []).output.exit_code == 64
+
+
+example surfaces_are_checked_before_they_run
+  check exec_sources(one("m.ju", "module m\n"), "", []).output.stderr == "error[E317] m.ju: module m has no surface to run\n"
+  check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"<x> go\"\n    call x\n    on _ => exit 0\n"), "", []).output.stderr == "error[E316] m.ju: command usage \"<x> go\" is malformed\n"
+  check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"go <xs...> <y>\"\n    call y\n    on _ => exit 0\n"), "", []).output.exit_code == 2
+  check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"go\"\n    call y\n    on _ => exit 0\n"), "", []).output.stderr == "error[E315] m.ju: surface m uses unknown name y\n"
+  check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"go <xs...> to <y>\"\n    call xs ++ [y]\n    on v => exit v.len\n"), "", ["go", "a", "b", "to", "c"]).output.exit_code == 3
+  check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"go <xs...> to <y>\"\n    call xs ++ [y]\n    on v => exit v.len\n"), "", ["go", "to", "c"]).output.exit_code == 64
+  check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"go\"\n    call 300\n    on v => exit v\n"), "", ["go"]).output.stderr == "error[E425] exit code 300 is not in 0..255\n"

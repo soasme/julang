@@ -1,6 +1,6 @@
 """Run a ju0 binary against the conformance cases: every `.expect` file in a directory.
 
-A case names the command, the exit code and the exact output the spec requires:
+A case names one or more commands, each with the exit code and the exact output the spec requires:
 
     $ ju0 run counter.ju < session.in
     exit 0
@@ -8,40 +8,51 @@ A case names the command, the exit code and the exact output the spec requires:
     = 2
     --- stderr
 
-Sections left out must be empty. Commands run in the cases' directory.
+Sections left out must be empty. Each case runs in a fresh copy of the cases' directory, and its
+commands run there in order, so a command sees the files the ones before it wrote.
 
     python3 scripts/conformance.py <ju0> <dir>
 """
 
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
 def parse(text):
-    lines = text.splitlines()
-    words = shlex.split(lines[0].removeprefix("$ "))
-    stdin = None
-    if "<" in words:
-        stdin = words[words.index("<") + 1]
-        words = words[: words.index("<")]
-    want = {"exit": int(lines[1].removeprefix("exit ")), "stdout": "", "stderr": ""}
-    section = None
-    for line in lines[2:]:
-        if line.startswith("--- "):
+    commands = []
+    for line in text.splitlines():
+        if line.startswith("$ "):
+            words = shlex.split(line.removeprefix("$ "))
+            stdin = None
+            if "<" in words:
+                stdin = words[words.index("<") + 1]
+                words = words[: words.index("<")]
+            commands.append((words[1:], stdin, {"exit": None, "stdout": "", "stderr": ""}))
+            section = None
+        elif line.startswith("exit "):
+            commands[-1][2]["exit"] = int(line.removeprefix("exit "))
+        elif line.startswith("--- "):
             section = line.removeprefix("--- ")
         else:
-            want[section] += line + "\n"
-    return words[1:], stdin, want
+            commands[-1][2][section] += line + "\n"
+    return commands
 
 
 def run(binary, case):
-    args, stdin, want = parse(case.read_text())
-    data = (case.parent / stdin).read_bytes() if stdin else b""
-    p = subprocess.run([binary, *args], cwd=case.parent, input=data, capture_output=True, timeout=60)
-    got = {"exit": p.returncode, "stdout": p.stdout.decode(), "stderr": p.stderr.decode()}
-    return [f"  {k}: want {want[k]!r}\n  {k}: got  {got[k]!r}" for k in want if want[k] != got[k]]
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "cases"
+        shutil.copytree(case.parent, folder)
+        diffs = []
+        for args, stdin, want in parse(case.read_text()):
+            data = (folder / stdin).read_bytes() if stdin else b""
+            p = subprocess.run([binary, *args], cwd=folder, input=data, capture_output=True, timeout=60)
+            got = {"exit": p.returncode, "stdout": p.stdout.decode(), "stderr": p.stderr.decode()}
+            diffs += [f"  {k}: want {want[k]!r}\n  {k}: got  {got[k]!r}" for k in want if want[k] != got[k]]
+        return diffs
 
 
 def main():

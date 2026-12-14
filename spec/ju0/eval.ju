@@ -3,10 +3,10 @@ module ju0.eval
   edition 2027
   verify standard
 
-use std.text.{join_sep, nat_text, int_text, quote}
-use std.seq.{flat, distinct}
+use std.text.{join_sep, nat_text, int_text, quote, split}
+use std.seq.{flat, distinct, upto}
 use ju0.lexer.{TokenKind, lex}
-use ju0.syntax.{TypeRef, Pattern, Expr, Arg, FieldInit, MatchArm, Stmt, Body, Arm, Param, FieldDecl, NamedExpr, Variant, StateVar, OpKind, Item, Module, Line, emit, emit_item, emit_expr, render_tokens, strip_prime, parse, parse_line}
+use ju0.syntax.{TypeRef, Pattern, Expr, Arg, FieldInit, MatchArm, Stmt, Body, Arm, Param, FieldDecl, NamedExpr, Variant, StateVar, Durability, OpKind, Item, Module, Line, Reply, OnArm, Command, lower, emit, emit_item, emit_expr, render_tokens, strip_prime, parse, parse_line}
 
 enum Value {
   VBool(Bool), VInt(Int), VStr(String),
@@ -39,7 +39,7 @@ enum EvalError {
   BoundaryFailed(String, Value), RefinementFailed(String, Value), InvariantViolated(String), StepViolated(String),
   FieldError(String), ArityError(String), ContextError(String), UnassignedPrime(String),
   FunctionValue, NoMethod(String), Declarative(String), Quantifier(String), TooDeep(String),
-  HoleReached(String, Seq[FieldValue]), NoClock
+  HoleReached(String, Seq[FieldValue]), NoClock, BadExit(Value)
 }
 
 enum StaticError {
@@ -47,7 +47,7 @@ enum StaticError {
   AssignInQuery(String), AssignToNonState(String), DoubleAssign(String),
   ConstFailed(String, EvalError), StateInitFailed(String, EvalError), InitialInvariantFailed(String),
   UnknownModule(String), NotImportable(String, String), ModuleCycle(String), DuplicateModule(String),
-  EffectBreach(String, String, String), UnknownName(String, String)
+  EffectBreach(String, String, String), UnknownName(String, String), BadUsage(String), NoSurface(String)
 }
 
 enum TypeInfo { AliasType(TypeRef, Option[Expr]), RecordType(Seq[String], Seq[FieldDecl], Seq[NamedExpr]), EnumType(Seq[String], Seq[Variant]) }
@@ -89,6 +89,13 @@ record Program
   literals: Seq[Value]
   holes: Seq[Hole]
   clock: Option[String]
+  fleeting: Seq[String]
+  cli: Option[Surface]
+
+record Surface
+  name: String
+  commands: Seq[Command]
+  fallback: Option[Reply]
 
 record Out
   value: Value
@@ -258,6 +265,8 @@ def check_names(i: Item) -> Seq[String] = match i { IExample(n, _) => [n], ITheo
 
 def state_names(m: Module) -> Seq[String] = flat(m.items.map(i => match i { IState(_, vs) => vs.map(v => v.name), _ => [] }))
 
+def surfaces(m: Module) -> Seq[String] = flat(m.items.map(i => match i { ISurface(n, _, _) => [n], _ => [] }))
+
 def capabilities(m: Module) -> Seq[Param] = flat(m.items.map(i => match i { IUses(ps) => ps, _ => [] }))
 
 const clock_type: TypeRef = TypeRef { name: "Clock", args: [] }
@@ -294,6 +303,7 @@ def item_shape_error(types: Seq[String], ar: Map[String, Nat], i: Item) -> Optio
     IOp(_, n, ps, t, _, _) => signature_error(types, ar, n, [], ps, t),
     IDeclared(n, tps, ps, t, _) => signature_error(types, ar, n, tps, ps, t),
     IUses(ps) => ps.filter(q => q.ty != clock_type).get(0).map(q => UnknownType(q.ty.name)),
+    ISurface(_, cs, _) => cs.filter(c => !usage_ok(words(c.usage))).get(0).map(c => BadUsage(c.usage)),
     _ => None
   }
 
@@ -378,6 +388,45 @@ def item_uses(i: Item) -> Seq[Uses] =
     _ => []
   }
 
+record Word
+  text: String
+  param: Bool
+  rest: Bool
+
+def inside(w: String, a: Nat, b: Nat) -> String = join_sep(w.chars.slice(a, w.chars.len - b), "")
+
+def word(w: String) -> Word =
+  (if w.len < 2 || w.chars[0] != "<" || w.chars[w.len - 1] != ">" then Word { text: w, param: false, rest: false }
+  else if w.len > 5 && inside(w, w.len - 4, 1) == "..." then Word { text: inside(w, 1, 4), param: true, rest: true }
+  else Word { text: inside(w, 1, 1), param: true, rest: false })
+
+def words(usage: String) -> Seq[Word] = split(usage, " ").map(w => word(w))
+
+def params_of(ws: Seq[Word]) -> Seq[String] = ws.filter(w => w.param).map(w => w.text)
+
+def usage_ok(ws: Seq[Word]) -> Bool =
+  (!ws[0].param && ws.all(w => w.text != "" && (!w.param || lower(w.text)))
+    && first_duplicate(params_of(ws)).is_none
+    && upto(0, ws.len).all(i => !ws[i].rest || i + 1 == ws.len || !ws[i + 1].param))
+
+def reply_names(r: Reply, bound: Seq[String]) -> Seq[String] =
+  free_names(r.exit, bound) ++ maybe_names(r.stdout, bound) ++ maybe_names(r.stderr, bound)
+
+def on_names(a: OnArm, bound: Seq[String]) -> Seq[String] = pattern_ctors(a.pattern) ++ reply_names(a.reply, bound ++ pattern_names(a.pattern))
+
+def command_names(c: Command, i: Nat, bound: Seq[String]) -> Seq[String] =
+  (if i >= c.lets.len then free_names(c.call, bound) ++ flat(c.arms.map(a => on_names(a, bound)))
+  else (free_names(c.lets[i].expr, bound) ++ pattern_ctors(c.lets[i].pattern)
+    ++ (match c.lets[i].fallback { Some(a) => on_names(a, bound), None => [] })
+    ++ command_names(c, i + 1, bound ++ pattern_names(c.lets[i].pattern))))
+
+def surface_uses(i: Item) -> Seq[Uses] =
+  match i {
+    ISurface(n, cs, other) => (cs.map(c => Uses { what: "surface " ++ n, names: command_names(c, 0, params_of(words(c.usage))), pure: false })
+      ++ (match other { Some(r) => [Uses { what: "surface " ++ n, names: reply_names(r, []), pure: false }], None => [] })),
+    _ => []
+  }
+
 def effect_kind(m: Module, n: String) -> String =
   (if state_names(m).contains(n) then "state"
   else if capabilities(m).any(q => q.name == n) then "capability"
@@ -402,11 +451,12 @@ def static_error(m: Module, im: Imported) -> Option[StaticError] =
     first_duplicate(ctors).map(n => DuplicateName(n)),
     first_duplicate(values).map(n => DuplicateName(n)),
     (if capabilities(m).len > 1 then Some(DuplicateName("Clock")) else None),
+    (if surfaces(m).len > 1 then Some(DuplicateName("surface")) else None),
     first_duplicate(flat(m.items.map(i => invariant_names(i)))).map(n => DuplicateName(n)),
     first_duplicate(flat(m.items.map(i => check_names(i)))).map(n => DuplicateName(n)),
     first_some(m.items.map(i => item_shape_error(types, arities(m.items, 0, im.arities), i))),
     first_some(m.items.map(i => item_assign_error(state_names(m), i))),
-    first_some(used.map(u => name_error(ctors ++ values, u))),
+    first_some((used ++ flat(m.items.map(i => surface_uses(i)))).map(u => name_error(ctors ++ values, u))),
     first_some(used.map(u => effect_error(m, u)))
   ])
 
@@ -421,7 +471,7 @@ def add_item(p: Program, it: Item) -> Program =
     IEnum(n, tps, vs) => Program { ..p, types: p.types.put(n, EnumType(tps, vs)), ctors: add_ctors(p.ctors, n, tps, vs, 0) },
     IConst(_, _, _) => p,
     IDef(n, tps, ps, t, b) => Program { ..p, defs: p.defs.put(n, DefInfo { params: ps.map(q => Param { name: q.name, ty: erase(tps, q.ty) }), ret: erase(tps, t), body: b }) },
-    IState(_, vs) => Program { ..p, vars: p.vars ++ vs },
+    IState(d, vs) => Program { ..p, vars: p.vars ++ vs, fleeting: p.fleeting ++ (if d == Volatile then vs.map(v => v.name) else []) },
     IOp(k, n, ps, t, lets, arms) => Program { ..p, ops: p.ops.put(n, OpInfo { kind: k, params: ps, ret: t, lets, arms }) },
     IInvariant(v) => Program { ..p, invariants: p.invariants ++ [v] },
     IStep(v) => Program { ..p, steps: p.steps ++ [v] },
@@ -429,14 +479,15 @@ def add_item(p: Program, it: Item) -> Program =
     IUse(_, _) => p,
     IDeclared(n, _, _, _, _) => Program { ..p, decls: p.decls.add(n) },
     IUses(ps) => Program { ..p, clock: Some(ps[0].name) },
-    ITheorem(n, x) => Program { ..p, checks: p.checks ++ [CTheorem(n, x)] }
+    ITheorem(n, x) => Program { ..p, checks: p.checks ++ [CTheorem(n, x)] },
+    ISurface(n, cs, other) => Program { ..p, cli: Some(Surface { name: n, commands: cs, fallback: other }) }
   }
 
 def add_items(p: Program, items: Seq[Item], i: Nat) -> Program =
   if i >= items.len then p else add_items(add_item(p, items[i]), items, i + 1)
 
 def skeleton(m: Module) -> Program =
-  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], steps: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {}, depth: 0, literals: distinct(flat(emit(m).map(k => literal(k))), 0, []), holes: flat(m.items.map(i => holes_in(i))), clock: None }, m.items, 0)
+  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], steps: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {}, depth: 0, literals: distinct(flat(emit(m).map(k => literal(k))), 0, []), holes: flat(m.items.map(i => holes_in(i))), clock: None, fleeting: [], cli: None }, m.items, 0)
 
 record Hole
   name: String
@@ -456,6 +507,7 @@ def item_label(i: Item) -> String =
     IExample(n, _) => "example " ++ n,
     IDeclared(n, _, _, _, _) => "def " ++ n,
     ITheorem(n, _) => "theorem " ++ n,
+    ISurface(n, _, _) => "surface " ++ n,
     _ => "state"
   }
 
@@ -807,6 +859,84 @@ def match_arms(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Val
     Some(bs) => eval(p, cx, bind_all(env, bs), st, arms[0].body),
     None => match_arms(p, cx, env, st, v, arms.slice(1, arms.len))
   })
+
+record Answer
+  exit: Nat
+  stdout: String
+  stderr: String
+
+record Served
+  answer: Result[Answer, EvalError]
+  st: Map[String, Value]
+
+def fresh(p: Program, st: Map[String, Value], i: Nat) -> Map[String, Value] =
+  if i >= p.fleeting.len then st else fresh(p, st.put(p.fleeting[i], p.initial.get(p.fleeting[i]).unwrap()), i + 1)
+
+def serve(p: Program, s: Surface, st: Map[String, Value], args: Seq[String]) -> Served = serve_from(p, s, fresh(p, st, 0), args, 0)
+
+def usage_text(s: Surface) -> String = "usage: " ++ join_sep(s.commands.map(c => s.name ++ " " ++ c.usage), " | ") ++ "\n"
+
+def serve_from(p: Program, s: Surface, st: Map[String, Value], args: Seq[String], i: Nat) -> Served =
+  (if i >= s.commands.len then (match s.fallback {
+    Some(r) => replied(p, {}, st, r),
+    None => Served { answer: Ok(Answer { exit: 64, stdout: "", stderr: usage_text(s) }), st }
+  })
+  else match bind_words(words(s.commands[i].usage), args, 0, 0, {}) {
+    Some(env) => run_command(p, s.commands[i], env, st, 0),
+    None => serve_from(p, s, st, args, i + 1)
+  })
+
+def bind_words(ws: Seq[Word], args: Seq[String], i: Nat, j: Nat, env: Map[String, Value]) -> Option[Map[String, Value]] =
+  (if i >= ws.len then (if j == args.len then Some(env) else None)
+  else if !ws[i].param then (if j < args.len && args[j] == ws[i].text then bind_words(ws, args, i + 1, j + 1, env) else None)
+  else if !ws[i].rest then (if j < args.len then bind_words(ws, args, i + 1, j + 1, env.put(ws[i].text, VStr(args[j]))) else None)
+  else match rest_end(ws, args, i, j) { k => (if k == j then None else bind_words(ws, args, i + 1, k, env.put(ws[i].text, VSeq(args.slice(j, k).map(a => VStr(a)))))) })
+
+def rest_end(ws: Seq[Word], args: Seq[String], i: Nat, j: Nat) -> Nat =
+  (if i + 1 >= ws.len then args.len
+  else if j >= args.len || args[j] == ws[i + 1].text then j
+  else rest_end(ws, args, i, j + 1))
+
+def run_command(p: Program, c: Command, env: Map[String, Value], st: Map[String, Value], i: Nat) -> Served =
+  (if i >= c.lets.len then (match eval(p, Stepping, env, st, c.call) {
+    Ok(o) => answered(p, c.arms, env, o.value, o.st, 0),
+    Err(x) => Served { answer: Err(x), st }
+  })
+  else match eval(p, Stepping, env, st, c.lets[i].expr) {
+    Err(x) => Served { answer: Err(x), st },
+    Ok(o) => (match bind_pattern(c.lets[i].pattern, o.value) {
+      Some(bs) => run_command(p, c, bind_all(env, bs), o.st, i + 1),
+      None => answered(p, c.lets[i].fallback.map(a => [a]).get_or([]), env, o.value, o.st, 0)
+    })
+  })
+
+def answered(p: Program, arms: Seq[OnArm], env: Map[String, Value], v: Value, st: Map[String, Value], i: Nat) -> Served =
+  (if i >= arms.len then Served { answer: Err(NoMatch(v)), st }
+  else match bind_pattern(arms[i].pattern, v) {
+    Some(bs) => replied(p, bind_all(env, bs), st, arms[i].reply),
+    None => answered(p, arms, env, v, st, i + 1)
+  })
+
+def replied(p: Program, env: Map[String, Value], st: Map[String, Value], r: Reply) -> Served =
+  Served { answer: answer_of(exit_of(eval(p, Read, env, st, r.exit)), text_of(p, env, st, r.stdout, "stdout"), text_of(p, env, st, r.stderr, "stderr")), st }
+
+def exit_of(r: Result[Out, EvalError]) -> Result[Nat, EvalError] =
+  match r {
+    Ok(o) => (match o.value { VInt(n) => (if n >= 0 && n <= 255 then Ok(n) else Err(BadExit(o.value))), v => Err(BadExit(v)) }),
+    Err(x) => Err(x)
+  }
+
+def text_of(p: Program, env: Map[String, Value], st: Map[String, Value], e: Option[Expr], what: String) -> Result[String, EvalError] =
+  match e {
+    None => Ok(""),
+    Some(x) => (match eval(p, Read, env, st, x) { Ok(o) => (match o.value { VStr(s) => Ok(s), _ => Err(TypeMismatch(what)) }), Err(err) => Err(err) })
+  }
+
+def answer_of(x: Result[Nat, EvalError], o: Result[String, EvalError], e: Result[String, EvalError]) -> Result[Answer, EvalError] =
+  match x {
+    Err(err) => Err(err),
+    Ok(n) => (match o { Err(err) => Err(err), Ok(out) => (match e { Err(err) => Err(err), Ok(t) => Ok(Answer { exit: n, stdout: out, stderr: t }) }) })
+  }
 
 def unary(op: String, v: Value) -> Result[Value, EvalError] =
   match v {
@@ -1373,7 +1503,7 @@ def error_code(e: EvalError) -> String =
     InvariantViolated(_) => "E412", StepViolated(_) => "E422", FieldError(_) => "E413", ArityError(_) => "E414",
     ContextError(_) => "E415", UnassignedPrime(_) => "E416", FunctionValue => "E417", NoMethod(_) => "E418",
     Declarative(_) => "E419", Quantifier(_) => "E420", TooDeep(_) => "E421",
-    HoleReached(_, _) => "E423", NoClock => "E424"
+    HoleReached(_, _) => "E423", NoClock => "E424", BadExit(_) => "E425"
   }
 
 def error_text(e: EvalError) -> String =
@@ -1401,7 +1531,8 @@ def error_text(e: EvalError) -> String =
     Quantifier(q) => "ju0 cannot evaluate " ++ q,
     TooDeep(n) => "calls to " ++ n ++ " nest deeper than " ++ nat_text(max_depth),
     HoleReached(n, vs) => "hole ?" ++ n ++ " reached" ++ (if vs.len == 0 then "" else " with " ++ join_sep(vs.map(v => v.name ++ " = " ++ show(v.value)), ", ")),
-    NoClock => "advance needs uses clock: Clock"
+    NoClock => "advance needs uses clock: Clock",
+    BadExit(v) => "exit code " ++ show(v) ++ " is not in 0..255"
   }
 
 def error_message(e: EvalError) -> String = "error[" ++ error_code(e) ++ "] " ++ error_text(e)

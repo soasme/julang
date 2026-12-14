@@ -1,0 +1,24 @@
+module tally
+state durable
+  total: Nat = 0
+state volatile
+  runs: Nat = 0
+action add(n: Nat) -> Nat
+  otherwise =>
+    total' = total + n
+    runs' = runs + 1
+    total'
+query seen() -> Nat
+  otherwise => runs
+def digits(cs: Seq[String], i: Nat, acc: Nat) -> Option[Nat] =
+  if i >= cs.len then Some(acc) else if cs[i] >= "0" && cs[i] <= "9" then digits(cs, i + 1, acc * 10 + "0123456789".chars.index_of(cs[i]).unwrap()) else None
+def text(n: Nat) -> String = if n < 10 then "0123456789".chars[n] else text(n / 10) ++ "0123456789".chars[n % 10]
+surface cli tally
+  command "add <n>"
+    let Some(k) = (if n == "" then None else digits(n.chars, 0, 0)) else None => exit 64 stderr "not a number: " ++ n ++ "\n"
+    call add(k)
+    on t => exit 0 stdout "total " ++ text(t) ++ "\n"
+  command "runs"
+    call seen()
+    on 0 => exit 1
+    on r => exit 0 stdout text(r)
