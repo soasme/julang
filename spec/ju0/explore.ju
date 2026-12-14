@@ -5,7 +5,7 @@ module ju0.explore
 
 use ju0.lexer.{Token, TokenKind, Pos, join_sep, lex}
 use ju0.syntax.{TypeRef, Variant, OpKind, FieldDecl, NamedExpr, Param, Expr, Item, Module, Header, Line, parse, parse_line, emit_item, emit_header, emit_expr, render_tokens, sym, kw}
-use ju0.eval.{Program, Value, flat, item_label, run_check, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, advanced, binop, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all, subst, erase, construct}
+use ju0.eval.{Program, Value, flat, literal, distinct, item_label, run_check, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, advanced, binop, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all, subst, erase, construct}
 
 const traces: Nat = 100
 
@@ -269,7 +269,13 @@ def reaching(p: Program, st: Map[String, Value], goal: Expr) -> Result[Option[Fo
     Err(x) => Err(x),
     Ok(o) => (if o.value == VBool(true) then Ok(Some(Found { calls: [], error: "" }))
     else if o.value != VBool(false) then Err(TypeMismatch("reach"))
-    else Ok(reached(Program { ..p, initial: st, invariants: [NamedExpr { name: "reach", expr: EUnary("!", goal) }], steps: [] }, 1)))
+    else Ok(reached(Program {
+      ..p,
+      initial: st,
+      invariants: [NamedExpr { name: "reach", expr: EUnary("!", goal) }],
+      steps: [],
+      literals: distinct(p.literals ++ flat(emit_expr(goal).map(k => literal(k))), 0, [])
+    }, 1)))
   }
 
 def reached(p: Program, most: Nat) -> Option[Found] =
@@ -530,6 +536,8 @@ def advance_by(n: Int) -> Call = Call { op: "advance", args: [FieldValue { name:
 
 const cutting_src: String = "module m\nstate volatile\n  n: Nat = 1\naction cut(by: Nat) -> Nat\n  otherwise =>\n    n' = n / by\n    n'\n"
 
+const naming_src: String = "module m\nstate volatile\n  names: Seq[String] = []\naction name(x: String) -> Nat\n  otherwise =>\n    names' = names ++ [x]\n    names'.len\n"
+
 def reached_in(src: String, goal: String) -> Result[Option[Found], EvalError] =
   let p = load([parse(lex(src).unwrap()).unwrap()]).unwrap()
   match parse_line(lex(goal).unwrap()) { Ok(LExpr(e)) => reaching(p, p.initial, e), _ => Err(NameError(goal)) }
@@ -541,6 +549,7 @@ example questions_find_the_shortest_trace
   check reached_in(guarded_src, "n") == Err(TypeMismatch("reach"))
   check reached_in(guarded_src, "m == 1") == Err(NameError("m"))
   check reached_in(dividing_src, "n == 0") == Ok(None)
+  check reached_in(naming_src, "\"zz\" in names") == Ok(Some(Found { calls: [Call { op: "name", args: [FieldValue { name: "x", value: VStr("zz") }] }], error: "" }))
   check reached_in(cutting_src, "n == 5") == Ok(Some(Found { calls: [Call { op: "cut", args: [FieldValue { name: "by", value: VInt(0) }] }], error: "error[E403] division by zero" }))
 
 example traces_advance_the_clock

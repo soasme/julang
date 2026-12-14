@@ -1,0 +1,6 @@
+$ ju0 run shortlink.ju < shortlink_reach.in
+exit 0
+--- stdout
+reached
+  shorten(client: "", code: "zzzzzzz", url: "", ttl: None)
+= NotFound
