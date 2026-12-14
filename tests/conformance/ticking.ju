@@ -1,0 +1,18 @@
+module ticking
+
+uses clock: Clock
+
+state volatile
+  last: Int = 0
+
+action tick() -> Int
+  let now = clock.now()
+  otherwise =>
+    last' = now
+    now
+
+invariant early: last < 5
+
+example waits
+  advance 3
+  check tick() == 3

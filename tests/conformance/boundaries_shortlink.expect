@@ -13,18 +13,18 @@ unpinned in def live: now < e
   could be: now <= e
 unpinned in action shorten: d > max_ttl
   could be: d >= max_ttl
-  shorten(client: "", code: "abcdefg", url: "", ttl: Some(1000), now: 0) gives Ok(Link { code: "abcdefg", target: "", created: 0, expires: Some(1000) }), could give Err(BadTtl)
+  shorten(client: "", code: "abcdefg", url: "", ttl: Some(1000)) gives Ok(Link { code: "abcdefg", target: "", created: 0, expires: Some(1000) }), could give Err(BadTtl)
 unpinned in action shorten: when url in blocklist
   could be: left out
-  shorten(client: "", code: "abcdefg", url: "evil.example", ttl: None, now: 0) gives Err(Blocked), could give Ok(Link { code: "abcdefg", target: "evil.example", created: 0, expires: None })
+  shorten(client: "", code: "abcdefg", url: "evil.example", ttl: Some(0)) gives Err(Blocked), could give Err(BadTtl)
 unpinned in action shorten: when ttl.any(d => d == 0 || d > max_ttl)
   could be: left out
-  shorten(client: "", code: "abcdefg", url: "", ttl: Some(0), now: 0) gives Err(BadTtl), could give error[E412] invariant Link.expires_after_created violated
+  shorten(client: "", code: "abcdefg", url: "", ttl: Some(0)) gives Err(BadTtl), could give error[E412] invariant Link.expires_after_created violated
 unpinned in action shorten: when code in links
   could be: left out
-  shorten(client: "", code: "abcdefg", url: "", ttl: None, now: 0)
-  shorten(client: "", code: "abcdefg", url: "", ttl: None, now: 0) gives Err(Taken), could give Ok(Link { code: "abcdefg", target: "", created: 0, expires: None })
+  shorten(client: "", code: "abcdefg", url: "", ttl: None)
+  shorten(client: "", code: "abcdefg", url: "", ttl: Some(1)) gives Err(Taken), could give error[E422] step property targets_never_change violated
 unpinned in query resolve: when code !in links
   could be: left out
-  resolve(code: "", now: 0) gives NotFound, could give error[E404] missing key ""
+  resolve(code: "") gives NotFound, could give error[E404] missing key ""
 boundaries: 13, unpinned: 10

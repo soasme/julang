@@ -2,17 +2,17 @@ $ ju0 pin shortlink.ju
 exit 0
 --- stdout
 example pin_1
-  check shorten(client: "", code: "abcdefg", url: "", ttl: Some(1000), now: 0) == Ok(Link { code: "abcdefg", target: "", created: 0, expires: Some(1000) })
+  check shorten(client: "", code: "abcdefg", url: "", ttl: Some(1000)) == Ok(Link { code: "abcdefg", target: "", created: 0, expires: Some(1000) })
 
 example pin_2
-  check shorten(client: "", code: "abcdefg", url: "evil.example", ttl: None, now: 0) == Err(Blocked)
+  check shorten(client: "", code: "abcdefg", url: "evil.example", ttl: Some(0)) == Err(Blocked)
 
 example pin_3
-  check shorten(client: "", code: "abcdefg", url: "", ttl: Some(0), now: 0) == Err(BadTtl)
+  check shorten(client: "", code: "abcdefg", url: "", ttl: Some(0)) == Err(BadTtl)
 
 example pin_4
-  let r = shorten(client: "", code: "abcdefg", url: "", ttl: None, now: 0)
-  check shorten(client: "", code: "abcdefg", url: "", ttl: None, now: 0) == Err(Taken)
+  let r = shorten(client: "", code: "abcdefg", url: "", ttl: None)
+  check shorten(client: "", code: "abcdefg", url: "", ttl: Some(1)) == Err(Taken)
 
 example pin_5
-  check resolve(code: "", now: 0) == NotFound
+  check resolve(code: "") == NotFound

@@ -26,10 +26,10 @@ record LexError
   pos: Pos
 
 const keywords: Set[String] = {
-  "action", "check", "const", "def", "durable", "edition", "else", "ensures",
+  "action", "advance", "check", "const", "def", "durable", "edition", "else", "ensures",
   "enum", "example", "exists", "false", "forall", "if", "in", "invariant",
   "let", "match", "module", "otherwise", "owners", "property", "query", "record",
-  "repeat", "state", "step", "then", "theorem", "true", "type", "use", "verify",
+  "repeat", "state", "step", "then", "theorem", "true", "type", "use", "uses", "verify",
   "volatile", "when", "where"
 }
 
@@ -111,7 +111,7 @@ def at(s: Lx, k: Nat) -> Pos = Pos { line: s.line, column: s.column + k }
 
 def fail(kind: LexErrorKind, pos: Pos) -> Result[LexStep, LexError] = Err(LexError { kind, pos })
 
-def advance(s: Lx, width: Nat) -> Lx = Lx { ..s, i: s.i + width, column: s.column + width }
+def forward(s: Lx, width: Nat) -> Lx = Lx { ..s, i: s.i + width, column: s.column + width }
 
 def emit_tok(s: Lx, kind: TokenKind, width: Nat) -> Lx =
   Lx { ..s, i: s.i + width, column: s.column + width, out: s.out ++ [Token { kind, pos: here(s) }] }
@@ -160,7 +160,7 @@ def peek(cs: Seq[String], i: Nat, n: Nat) -> String = join(cs.slice(i, min_int(i
 def next_token(cs: Seq[String], s: Lx) -> Result[LexStep, LexError] =
   let c = cs[s.i]
   let c2 = peek(cs, s.i, 2)
-  (if c == " " then Ok(More(advance(s, 1)))
+  (if c == " " then Ok(More(forward(s, 1)))
   else if c == "\n" then newline(s)
   else if c == "#" || c2 == "//" || c2 == "/*" || c2 == "--" then fail(CommentForbidden, here(s))
   else if c == "\t" then fail(TabCharacter, here(s))

@@ -180,6 +180,39 @@ example pin_2
 
 Append them, rename them, and `ju0 boundaries` is left with only `total() <= 30`. If an example says the opposite of what you meant, the spec is wrong, not the example: change the spec, and the example with it.
 
+## Time
+
+A spec that needs the time declares a clock and reads it with `clock.now()`. The clock starts at 0 and moves only when an example says so:
+
+```ju
+uses clock: Clock
+
+state volatile
+  last: Int = 0
+
+action tick() -> Int
+  let now = clock.now()
+  otherwise =>
+    last' = now
+    now
+
+example waits
+  advance 3
+  check tick() == 3
+```
+
+A def can't read the clock: pass it the time instead, so the def stays a plain function of its arguments. Exploring draws `advance` steps between calls. With `invariant early: last < 5`, ju0 finds that waiting breaks it:
+
+```
+$ ju0 explore ticking.ju
+FAIL error[E412] invariant early violated
+  advance 2
+  advance 3
+  tick()
+theorems: 0, failed: 0
+traces: 1, failed: 1
+```
+
 ## Reviewing a change
 
 Say a change to the cart drops the guard `when lines.len >= 3 => lines.len` from `add`, and saves the result as `cart_new.ju`. `ju0 diff` shows what the change does, not which lines it touches. It runs the old examples on the new spec, and searches for the shortest trace that gives something else:

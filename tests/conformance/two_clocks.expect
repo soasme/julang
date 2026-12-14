@@ -1,0 +1,4 @@
+$ ju0 check two_clocks.ju
+exit 2
+--- stderr
+error[E301] two_clocks.ju: duplicate name Clock

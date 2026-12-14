@@ -37,7 +37,7 @@ enum EvalError {
   BoundaryFailed(String, Value), RefinementFailed(String, Value), InvariantViolated(String), StepViolated(String),
   FieldError(String), ArityError(String), ContextError(String), UnassignedPrime(String),
   FunctionValue, NoMethod(String), Declarative(String), Quantifier(String), TooDeep(String),
-  HoleReached(String, Seq[FieldValue])
+  HoleReached(String, Seq[FieldValue]), NoClock
 }
 
 enum StaticError {
@@ -86,6 +86,7 @@ record Program
   depth: Nat
   literals: Seq[Value]
   holes: Seq[Hole]
+  clock: Option[String]
 
 record Out
   value: Value
@@ -248,6 +249,7 @@ def value_names(i: Item) -> Seq[String] =
     IOp(_, n, _, _, _, _) => [n],
     IState(_, vs) => vs.map(v => v.name),
     IDeclared(n, _, _, _, _) => [n],
+    IUses(ps) => ps.map(q => q.name),
     _ => []
   }
 
@@ -256,6 +258,12 @@ def invariant_names(i: Item) -> Seq[String] = match i { IInvariant(v) => [v.name
 def check_names(i: Item) -> Seq[String] = match i { IExample(n, _) => [n], ITheorem(n, _) => [n], _ => [] }
 
 def state_names(m: Module) -> Seq[String] = flat(m.items.map(i => match i { IState(_, vs) => vs.map(v => v.name), _ => [] }))
+
+def capabilities(m: Module) -> Seq[Param] = flat(m.items.map(i => match i { IUses(ps) => ps, _ => [] }))
+
+const clock_type: TypeRef = TypeRef { name: "Clock", args: [] }
+
+def clock_value(t: Int) -> Value = VCtor("Clock", 0, "Clock", [VInt(t)])
 
 const builtin_arities: Map[String, Nat] = {}.put("Seq", 1).put("Set", 1).put("Option", 1).put("Map", 2).put("Result", 2)
 
@@ -286,6 +294,7 @@ def item_shape_error(types: Seq[String], ar: Map[String, Nat], i: Item) -> Optio
     IState(_, vs) => check_types(types, ar, vs.map(v => v.ty)),
     IOp(_, n, ps, t, _, _) => signature_error(types, ar, n, [], ps, t),
     IDeclared(n, tps, ps, t, _) => signature_error(types, ar, n, tps, ps, t),
+    IUses(ps) => ps.filter(q => q.ty != clock_type).get(0).map(q => UnknownType(q.ty.name)),
     _ => None
   }
 
@@ -372,6 +381,7 @@ def item_uses(i: Item) -> Seq[Uses] =
 
 def effect_kind(m: Module, n: String) -> String =
   (if state_names(m).contains(n) then "state"
+  else if capabilities(m).any(q => q.name == n) then "capability"
   else flat(m.items.map(i => match i {
     IOp(k, x, _, _, _, _) => (if x == n then [if k == ActionOp then "action" else "query"] else []),
     _ => []
@@ -387,17 +397,18 @@ def static_error(m: Module, im: Imported) -> Option[StaticError] =
   let types = builtin_types ++ flat(m.items.map(i => type_names(i))) ++ im.types
   let ctors = ["None", "Some", "Ok", "Err"] ++ flat(m.items.map(i => ctor_names(i))) ++ im.ctors
   let values = flat(m.items.map(i => value_names(i))) ++ im.values
-  let uses = flat(m.items.map(i => item_uses(i)))
+  let used = flat(m.items.map(i => item_uses(i)))
   first_some([
     first_duplicate(types).map(n => DuplicateName(n)),
     first_duplicate(ctors).map(n => DuplicateName(n)),
     first_duplicate(values).map(n => DuplicateName(n)),
+    (if capabilities(m).len > 1 then Some(DuplicateName("Clock")) else None),
     first_duplicate(flat(m.items.map(i => invariant_names(i)))).map(n => DuplicateName(n)),
     first_duplicate(flat(m.items.map(i => check_names(i)))).map(n => DuplicateName(n)),
     first_some(m.items.map(i => item_shape_error(types, arities(m.items, 0, im.arities), i))),
     first_some(m.items.map(i => item_assign_error(state_names(m), i))),
-    first_some(uses.map(u => name_error(ctors ++ values, u))),
-    first_some(uses.map(u => effect_error(m, u)))
+    first_some(used.map(u => name_error(ctors ++ values, u))),
+    first_some(used.map(u => effect_error(m, u)))
   ])
 
 def add_ctors(cs: Map[String, CtorInfo], owner: String, tps: Seq[String], vs: Seq[Variant], i: Nat) -> Map[String, CtorInfo] =
@@ -418,6 +429,7 @@ def add_item(p: Program, it: Item) -> Program =
     IExample(n, ss) => Program { ..p, checks: p.checks ++ [CExample(n, ss)] },
     IUse(_, _) => p,
     IDeclared(n, _, _, _, _) => Program { ..p, decls: p.decls.add(n) },
+    IUses(ps) => Program { ..p, clock: Some(ps[0].name) },
     ITheorem(n, x) => Program { ..p, checks: p.checks ++ [CTheorem(n, x)] }
   }
 
@@ -425,7 +437,7 @@ def add_items(p: Program, items: Seq[Item], i: Nat) -> Program =
   if i >= items.len then p else add_items(add_item(p, items[i]), items, i + 1)
 
 def skeleton(m: Module) -> Program =
-  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], steps: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {}, depth: 0, literals: distinct(flat(emit(m).map(k => literal(k))), 0, []), holes: flat(m.items.map(i => holes_in(i))) }, m.items, 0)
+  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], steps: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {}, depth: 0, literals: distinct(flat(emit(m).map(k => literal(k))), 0, []), holes: flat(m.items.map(i => holes_in(i))), clock: None }, m.items, 0)
 
 record Hole
   name: String
@@ -557,7 +569,7 @@ def eval_typed(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Val
   }
 
 def load_consts(p: Program, items: Seq[Item], i: Nat) -> Result[Program, StaticError] =
-  (if i >= items.len then init_state(p, 0, {})
+  (if i >= items.len then init_state(p, 0, match p.clock { Some(c) => {}.put(c, clock_value(0)), None => {} })
   else match items[i] {
     IConst(n, t, e) => match eval_typed(p, Pure, {}, {}, t, e) {
       Ok(v) => load_consts(Program { ..p, consts: p.consts.put(n, v) }, items, i + 1),
@@ -1181,6 +1193,7 @@ def call_method(p: Program, v: Value, m: String, args: Seq[Value]) -> Result[Val
     VStr(s) => str_method(s, m, args),
     VCtor("Option", _, _, _) => option_method(p, v, m, args),
     VCtor("Result", _, _, _) => result_method(v, m, args),
+    VCtor("Clock", _, _, xs) => (if m != "now" then Err(NoMethod(m)) else if args.len != 0 then Err(ArityError(m)) else Ok(xs[0])),
     _ => Err(NoMethod(m))
   }
 
@@ -1315,7 +1328,23 @@ def run_stmt(p: Program, env: Map[String, Value], st: Map[String, Value], s: Stm
       }),
       Err(err) => Err(error_message(err))
     }),
+    SAdvance(e) => (match eval(p, Stepping, env, st, e) {
+      Ok(o) => (match advanced(p, o.st, o.value) { Ok(st2) => Ok(Frame { env, st: st2 }), Err(err) => Err(error_message(err)) }),
+      Err(err) => Err(error_message(err))
+    }),
     SAssign(x, _) => Err(error_message(ContextError(x ++ "'")))
+  }
+
+def advanced(p: Program, st: Map[String, Value], by: Value) -> Result[Map[String, Value], EvalError] =
+  match p.clock {
+    None => Err(NoClock),
+    Some(c) => (match by {
+      VInt(n) => (if n < 0 then Err(BoundaryFailed("Nat", by)) else match call_method(p, st.get(c).unwrap(), "now", []) {
+        Ok(VInt(t)) => Ok(st.put(c, clock_value(t + n))),
+        _ => Err(TypeMismatch("advance"))
+      }),
+      _ => Err(TypeMismatch("advance"))
+    })
   }
 
 def repeat_body(p: Program, env: Map[String, Value], st: Map[String, Value], body: Seq[Stmt], k: Nat) -> Result[Frame, String] =
@@ -1348,7 +1377,7 @@ def error_code(e: EvalError) -> String =
     InvariantViolated(_) => "E412", StepViolated(_) => "E422", FieldError(_) => "E413", ArityError(_) => "E414",
     ContextError(_) => "E415", UnassignedPrime(_) => "E416", FunctionValue => "E417", NoMethod(_) => "E418",
     Declarative(_) => "E419", Quantifier(_) => "E420", TooDeep(_) => "E421",
-    HoleReached(_, _) => "E423"
+    HoleReached(_, _) => "E423", NoClock => "E424"
   }
 
 def error_text(e: EvalError) -> String =
@@ -1375,7 +1404,8 @@ def error_text(e: EvalError) -> String =
     Declarative(n) => n ++ " is declarative; ju0 cannot run it",
     Quantifier(q) => "ju0 cannot evaluate " ++ q,
     TooDeep(n) => "calls to " ++ n ++ " nest deeper than " ++ nat_text(max_depth),
-    HoleReached(n, vs) => "hole ?" ++ n ++ " reached" ++ (if vs.len == 0 then "" else " with " ++ join_sep(vs.map(v => v.name ++ " = " ++ show(v.value)), ", "))
+    HoleReached(n, vs) => "hole ?" ++ n ++ " reached" ++ (if vs.len == 0 then "" else " with " ++ join_sep(vs.map(v => v.name ++ " = " ++ show(v.value)), ", ")),
+    NoClock => "advance needs uses clock: Clock"
   }
 
 def error_message(e: EvalError) -> String = "error[" ++ error_code(e) ++ "] " ++ error_text(e)
@@ -1436,6 +1466,19 @@ example a_small_program_checks_every_part
   check [shown_in(tour, "B(1, 0)"), shown_in(tour, "B(1, -1)"), shown_in(tour, "total([1, 0], {}.put(\"a\", 0))")] == ["B(1, 0)", "error[E410] value -1 is not a Nat", "3"]
   check [shown_in(tour, "sum(B(2, 3))"), shown_in(tour, "{}.put(1, 2).map_values(v => v + 1)")] == ["5", "{1: 3}"]
   check tour.checks.map(c => run_check(tour, c)) == [CheckResult { name: "twice", outcome: Passed }]
+
+const clock_src: String = "module m\nuses clock: Clock\nstate volatile\n  stamps: Seq[Int] = []\naction stamp() -> Int\n  let now = clock.now()\n  otherwise =>\n    stamps' = stamps ++ [now]\n    now\nexample time_moves\n  check stamp() == 0\n  advance 5\n  check stamp() == 5 && stamps == [0, 5]\nexample backwards\n  advance -1\nexample twice\n  advance 2\n  advance 3\n  check stamp() == 5\n"
+
+def load_error(src: String) -> Option[StaticError] = match load([parse(lex(src).unwrap()).unwrap()]) { Err(e) => Some(e.error), Ok(_) => None }
+
+example the_clock_moves_only_when_told
+  let p = load([parse(lex(clock_src).unwrap()).unwrap()]).unwrap()
+  check p.checks.map(c => run_check(p, c).outcome) == [Passed, Failed("error[E410] value -1 is not a Nat"), Passed]
+  check run_check(bare, CExample("e", [SAdvance(EInt(1))])).outcome == Failed("error[E424] advance needs uses clock: Clock")
+  check load_error("module m\nuses clock: Clock\ndef t() -> Int = clock.now()\n") == Some(EffectBreach("def t", "capability", "clock"))
+  check load_error("module m\nuses rng: Rng\n") == Some(UnknownType("Rng"))
+  check load_error("module m\nuses a: Clock, b: Clock\n") == Some(DuplicateName("Clock"))
+  check load_error("module m\nuses clock: Clock\nstate volatile\n  n: Int = 0\naction set() -> Int\n  otherwise =>\n    clock' = 1\n    1\n") == Some(AssignToNonState("clock"))
 
 example recursion_is_bounded
   let p = load([parse(lex("module m\ndef down(n: Int) -> Int = if n == 0 then 0 else down(n - 1)\n").unwrap()).unwrap()]).unwrap()

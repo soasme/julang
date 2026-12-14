@@ -5,7 +5,7 @@ module ju0.explore
 
 use ju0.lexer.{Token, TokenKind, Pos, join_sep, lex}
 use ju0.syntax.{TypeRef, Variant, FieldDecl, NamedExpr, Param, Expr, Item, Module, Header, parse, emit_item, emit_header, emit_expr, render_tokens, sym, kw}
-use ju0.eval.{Program, Value, flat, item_label, run_check, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all, subst, erase, construct}
+use ju0.eval.{Program, Value, flat, item_label, run_check, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, advanced, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all, subst, erase, construct}
 
 const traces: Nat = 100
 
@@ -148,14 +148,21 @@ record Step
   error: Option[String]
   seed: Nat
 
-def call_text(c: Call) -> String = c.op ++ "(" ++ join_sep(c.args.map(a => a.name ++ ": " ++ show(a.value)), ", ") ++ ")"
+def call_text(c: Call) -> String =
+  if c.op == "advance" then "advance " ++ show(c.args[0].value) else c.op ++ "(" ++ join_sep(c.args.map(a => a.name ++ ": " ++ show(a.value)), ", ") ++ ")"
 
 def op_of(p: Program, n: String) -> OpInfo = p.ops.get(n).unwrap()
+
+def params_of(p: Program, n: String) -> Seq[Param] = if n == "advance" then [Param { name: "by", ty: TypeRef { name: "Nat", args: [] } }] else op_of(p, n).params
 
 def unscoped(x: EvalError) -> EvalError = match x { HoleReached(n, _) => HoleReached(n, []), _ => x }
 
 def see(p: Program, c: Call, st: Map[String, Value]) -> Seen =
-  match p.ops.get(c.op) {
+  (if c.op == "advance" then (match advanced(p, st, c.args[0].value) {
+    Ok(st2) => Seen { st: st2, text: "", stop: false },
+    Err(x) => Seen { st, text: error_message(x), stop: true }
+  })
+  else match p.ops.get(c.op) {
     None => Seen { st, text: error_message(NameError(c.op)), stop: true },
     Some(op) => (match bind_params(p, c.op, op.params, Args { values: c.args.map(a => a.value), names: [], named: false, st }) {
       Err(x) => Seen { st, text: error_message(x), stop: false },
@@ -164,16 +171,17 @@ def see(p: Program, c: Call, st: Map[String, Value]) -> Seen =
         Err(x) => Seen { st, text: error_message(unscoped(x)), stop: true }
       })
     })
-  }
+  })
 
 def run_call(p: Program, c: Call, st: Map[String, Value]) -> Result[Map[String, Value], String] =
   let x = see(p, c, st)
   if x.stop then Err(x.text) else Ok(x.st)
 
 def take_step(p: Program, names: Seq[String], st: Map[String, Value], s: Nat) -> Step =
-  let n = names[roll(s, names.len)]
-  let xs = gen_all(p, op_of(p, n).params.map(q => q.ty), depth, next_seed(s), [])
-  let c = Call { op: n, args: fields_of(op_of(p, n).params.map(q => FieldDecl { name: q.name, ty: q.ty }), xs.value, 0, []) }
+  let choices = names ++ (if p.clock.is_some then ["advance"] else [])
+  let n = choices[roll(s, choices.len)]
+  let xs = gen_all(p, params_of(p, n).map(q => q.ty), depth, next_seed(s), [])
+  let c = Call { op: n, args: fields_of(params_of(p, n).map(q => FieldDecl { name: q.name, ty: q.ty }), xs.value, 0, []) }
   (if !xs.ok then Step { call: None, st, error: None, seed: xs.seed }
   else match run_call(p, c, st) {
     Ok(st2) => Step { call: Some(c), st: st2, error: None, seed: xs.seed },
@@ -237,7 +245,7 @@ def with_arg(cs: Seq[Call], j: Nat, k: Nat, v: Value) -> Seq[Call] =
 def narrow(p: Program, q: Option[Program], f: Found, j: Nat, k: Nat) -> Found =
   (if j >= f.calls.len then f
   else if k >= f.calls[j].args.len then narrow(p, q, f, j + 1, 0)
-  else narrow_to(p, q, f, j, k, smaller(p, f.calls[j].args[k].value).filter(v => coerce(p, op_of(p, f.calls[j].op).params[k].ty, v).is_ok)))
+  else narrow_to(p, q, f, j, k, smaller(p, f.calls[j].args[k].value).filter(v => coerce(p, params_of(p, f.calls[j].op)[k].ty, v).is_ok)))
 
 def narrow_to(p: Program, q: Option[Program], f: Found, j: Nat, k: Nat, vs: Seq[Value]) -> Found =
   if vs.len == 0 then narrow(p, q, f, j, k + 1) else narrow_on(p, q, f, j, k, vs, judged(p, q, with_arg(f.calls, j, k, vs[0])))
@@ -489,6 +497,14 @@ example a_trace_tells_a_flip_apart
     Some(Told { calls: add_by(100), was: "0", now: "error[E412] invariant small violated" }),
     Some(Told { calls: add_by(10), was: "10", now: "error[E412] invariant small violated" })
   ]
+
+const ticking_src: String = "module m\nuses clock: Clock\nstate volatile\n  last: Int = 0\naction tick() -> Int\n  let now = clock.now()\n  otherwise =>\n    last' = now\n    now\ninvariant early: last < 5\n"
+
+def advance_by(n: Int) -> Call = Call { op: "advance", args: [FieldValue { name: "by", value: VInt(n) }] }
+
+example traces_advance_the_clock
+  check explored(ticking_src).found == Some(Found { calls: [advance_by(2), advance_by(3), Call { op: "tick", args: [] }], error: "error[E412] invariant early violated" })
+  check call_text(advance_by(5)) == "advance 5"
 
 example draws_and_shrinks_reach_every_part
   let p = load([parse(lex("module m\nrecord R\n  a: Nat\nenum W { V(Nat) }\n").unwrap()).unwrap()]).unwrap()

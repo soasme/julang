@@ -1,0 +1,2 @@
+module m
+uses a: Clock, b: Clock

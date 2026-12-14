@@ -184,7 +184,7 @@ def diff_sources(ss: Seq[Source]) -> CliOutput =
 def is_error(text: String) -> Bool = text.len >= 6 && text.chars.slice(0, 6) == "error[".chars
 
 def pin_body(t: Told) -> String =
-  join(t.calls.slice(0, t.calls.len - 1).map(c => "  let r = " ++ call_text(c) ++ "\n")) ++ "  check " ++ call_text(t.calls[t.calls.len - 1]) ++ " == " ++ t.was ++ "\n"
+  join(t.calls.slice(0, t.calls.len - 1).map(c => (if c.op == "advance" then "  " else "  let r = ") ++ call_text(c) ++ "\n")) ++ "  check " ++ call_text(t.calls[t.calls.len - 1]) ++ " == " ++ t.was ++ "\n"
 
 def pin_bodies(bs: Seq[Boundary]) -> Seq[String] =
   distinct(flat(bs.filter(b => !b.pinned).map(b => match b.told { Some(t) => (if is_error(t.was) then [] else [pin_body(t)]), None => [] })), 0, [])

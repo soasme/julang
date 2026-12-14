@@ -1,0 +1,6 @@
+$ ju0 check no_clock.ju
+exit 1
+--- stdout
+FAIL waits: error[E424] advance needs uses clock: Clock
+FAIL backwards: error[E424] advance needs uses clock: Clock
+examples: 2, failed: 2

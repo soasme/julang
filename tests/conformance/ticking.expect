@@ -1,0 +1,5 @@
+$ ju0 check ticking.ju
+exit 0
+--- stdout
+ok   waits
+examples: 1, failed: 0

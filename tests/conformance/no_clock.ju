@@ -1,0 +1,6 @@
+module m
+example waits
+  advance 1
+  check true
+example backwards
+  advance -1

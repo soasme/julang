@@ -1,0 +1,9 @@
+$ ju0 explore ticking.ju
+exit 1
+--- stdout
+FAIL error[E412] invariant early violated
+  advance 2
+  advance 3
+  tick()
+theorems: 0, failed: 0
+traces: 1, failed: 1

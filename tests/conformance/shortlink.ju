@@ -19,6 +19,8 @@ const rate_window: Nat = 60
 const max_ttl: Nat = 1000
 const blocklist: Set[String] = {"evil.example"}
 
+uses clock: Clock
+
 state durable
   links: Map[Code, Link] = {}
 
@@ -31,7 +33,8 @@ def recent(ts: Seq[Instant], now: Instant) -> Seq[Instant] =
 def live(l: Link, now: Instant) -> Bool =
   l.expires.all(e => now < e)
 
-action shorten(client: ClientId, code: Code, url: String, ttl: Option[Nat], now: Instant) -> Result[Link, ShortenError]
+action shorten(client: ClientId, code: Code, url: String, ttl: Option[Nat]) -> Result[Link, ShortenError]
+  let now = clock.now()
   let window = recent(accepted.get_or(client, []), now)
   when window.len >= rate_limit => Err(RateLimited)
   when url in blocklist => Err(Blocked)
@@ -43,7 +46,8 @@ action shorten(client: ClientId, code: Code, url: String, ttl: Option[Nat], now:
     accepted' = accepted.put(client, window ++ [now])
     Ok(link)
 
-query resolve(code: String, now: Instant) -> Resolution
+query resolve(code: String) -> Resolution
+  let now = clock.now()
   when code !in links => NotFound
   when !live(links[code], now) => Gone
   otherwise => Redirect(links[code].target)
@@ -60,13 +64,18 @@ theorem live_without_expiry:
   forall l: Link, now: Nat: l.expires.is_none() ==> live(l, now)
 
 example expired_link_is_gone
-  let l = shorten(client: "a", code: "abcdefg", url: "https://example.com/a", ttl: Some(1), now: 0).unwrap()
-  check resolve(code: l.code, now: 0) == Redirect("https://example.com/a")
-  check resolve(code: l.code, now: 2) == Gone
+  let l = shorten(client: "a", code: "abcdefg", url: "https://example.com/a", ttl: Some(1)).unwrap()
+  check resolve(code: l.code) == Redirect("https://example.com/a")
+  advance 2
+  check resolve(code: l.code) == Gone
 
 example fourth_call_is_limited
-  check shorten(client: "a", code: "aaaaaa1", url: "u", ttl: None, now: 0).is_ok()
-  check shorten(client: "a", code: "aaaaaa2", url: "u", ttl: None, now: 1).is_ok()
-  check shorten(client: "a", code: "aaaaaa3", url: "u", ttl: None, now: 2).is_ok()
-  check shorten(client: "a", code: "aaaaaa4", url: "u", ttl: None, now: 3) == Err(RateLimited)
-  check shorten(client: "a", code: "aaaaaa4", url: "u", ttl: None, now: 70).is_ok()
+  check shorten(client: "a", code: "aaaaaa1", url: "u", ttl: None).is_ok()
+  advance 1
+  check shorten(client: "a", code: "aaaaaa2", url: "u", ttl: None).is_ok()
+  advance 1
+  check shorten(client: "a", code: "aaaaaa3", url: "u", ttl: None).is_ok()
+  advance 1
+  check shorten(client: "a", code: "aaaaaa4", url: "u", ttl: None) == Err(RateLimited)
+  advance 67
+  check shorten(client: "a", code: "aaaaaa4", url: "u", ttl: None).is_ok()

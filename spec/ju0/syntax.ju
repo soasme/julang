@@ -33,7 +33,7 @@ record MatchArm
   pattern: Pattern
   body: Expr
 
-enum Stmt { SLet(String, Expr), SAssign(String, Expr), SCheck(Expr), SRepeat(Expr, Seq[Stmt]) }
+enum Stmt { SLet(String, Expr), SAssign(String, Expr), SCheck(Expr), SRepeat(Expr, Seq[Stmt]), SAdvance(Expr) }
 
 enum Body { Inline(Expr), Block(Seq[Stmt], Expr) }
 
@@ -78,6 +78,7 @@ enum Item {
   IStep(NamedExpr),
   IExample(String, Seq[Stmt]),
   IUse(Seq[String], Seq[String]),
+  IUses(Seq[Param]),
   IDeclared(String, Seq[String], Seq[Param], TypeRef, Expr),
   ITheorem(String, Expr)
 }
@@ -170,7 +171,8 @@ def emit_stmt(s: Stmt) -> Seq[TokenKind] =
     SLet(n, e) => line([kw("let"), TIdent(n), sym("=")] ++ emit_expr(e)),
     SAssign(n, e) => line([TIdent(n ++ "'"), sym("=")] ++ emit_expr(e)),
     SCheck(e) => line([kw("check")] ++ emit_expr(e)),
-    SRepeat(n, body) => [kw("repeat")] ++ emit_expr(n) ++ block(body.map(b => emit_stmt(b)))
+    SRepeat(n, body) => [kw("repeat")] ++ emit_expr(n) ++ block(body.map(b => emit_stmt(b))),
+    SAdvance(e) => line([kw("advance")] ++ emit_expr(e))
   }
 
 def emit_body(b: Body) -> Seq[TokenKind] =
@@ -182,8 +184,9 @@ def emit_body(b: Body) -> Seq[TokenKind] =
 def emit_arm(a: Arm) -> Seq[TokenKind] =
   (match a.guard { Some(g) => [kw("when")] ++ emit_expr(g), None => [kw("otherwise")] }) ++ [sym("=>")] ++ emit_body(a.body)
 
-def emit_params(ps: Seq[Param]) -> Seq[TokenKind] =
-  parens(sep(ps.map(q => [TIdent(q.name), sym(":")] ++ emit_type(q.ty)), ","))
+def emit_param_list(ps: Seq[Param]) -> Seq[TokenKind] = sep(ps.map(q => [TIdent(q.name), sym(":")] ++ emit_type(q.ty)), ",")
+
+def emit_params(ps: Seq[Param]) -> Seq[TokenKind] = parens(emit_param_list(ps))
 
 def emit_type_params(ns: Seq[String]) -> Seq[TokenKind] =
   if ns.len == 0 then [] else [sym("[")] ++ sep(ns.map(n => [TIdent(n)]), ",") ++ [sym("]")]
@@ -204,6 +207,7 @@ def emit_item(i: Item) -> Seq[TokenKind] =
     IStep(v) => [kw("step"), kw("property"), TIdent(v.name), sym(":")] ++ block([line(emit_expr(v.expr))]),
     IExample(n, ss) => [kw("example"), TIdent(n)] ++ block(ss.map(s => emit_stmt(s))),
     IUse(path, names) => line([kw("use")] ++ sep(path.map(x => [TIdent(x)]), ".") ++ [sym(".")] ++ (if names.len == 1 then [TIdent(names[0])] else braces(sep(names.map(n => [TIdent(n)]), ",")))),
+    IUses(ps) => line([kw("uses")] ++ emit_param_list(ps)),
     IDeclared(n, tps, ps, t, e) => [kw("def"), TIdent(n)] ++ emit_type_params(tps) ++ emit_params(ps) ++ [sym("->")] ++ emit_type(t) ++ block([line([kw("ensures")] ++ emit_expr(e))]),
     ITheorem(n, e) => [kw("theorem"), TIdent(n), sym(":")] ++ block([line(emit_expr(e))])
   }
@@ -308,7 +312,8 @@ def wf_stmt(s: Stmt) -> Bool =
     SLet(n, e) => lower(n) && wf_expr(e),
     SAssign(n, e) => lower(n) && wf_expr(e),
     SCheck(e) => wf_expr(e),
-    SRepeat(n, body) => wf_expr(n) && body.len >= 1 && body.all(b => wf_example_stmt(b))
+    SRepeat(n, body) => wf_expr(n) && body.len >= 1 && body.all(b => wf_example_stmt(b)),
+    SAdvance(e) => wf_expr(e)
   }
 
 def wf_example_stmt(s: Stmt) -> Bool = !is_assign(s) && wf_stmt(s)
@@ -337,6 +342,7 @@ def wf_item(i: Item) -> Bool =
     IStep(v) => lower(v.name) && wf_expr(v.expr),
     IExample(n, ss) => lower(n) && ss.len >= 1 && ss.all(s => wf_example_stmt(s)),
     IUse(path, names) => path.len >= 1 && path.all(x => lower(x)) && names.len >= 1 && names.all(n => lower(n) || upper(n)),
+    IUses(ps) => ps.len >= 1 && wf_params(ps),
     IDeclared(n, tps, ps, t, e) => lower(n) && tps.all(x => upper(x)) && wf_params(ps) && wf_type(t) && wf_expr(e),
     ITheorem(n, e) => lower(n) && wf_expr(e)
   }
@@ -396,16 +402,16 @@ def peek(ts: Seq[Token], c: Cursor) -> TokenKind = peek_at(ts, c, 0)
 
 def fail(c: Cursor) -> Cursor = Cursor { ..c, ok: false }
 
-def advance(c: Cursor, n: Nat) -> Cursor = if c.ok then Cursor { ..c, at: c.at + n } else c
+def forward(c: Cursor, n: Nat) -> Cursor = if c.ok then Cursor { ..c, at: c.at + n } else c
 
-def expect(ts: Seq[Token], c: Cursor, k: TokenKind) -> Cursor = if peek(ts, c) == k then advance(c, 1) else fail(c)
+def expect(ts: Seq[Token], c: Cursor, k: TokenKind) -> Cursor = if peek(ts, c) == k then forward(c, 1) else fail(c)
 
 def block_start(ts: Seq[Token], c: Cursor) -> Cursor = expect(ts, expect(ts, c, TNewline), TIndent)
 
 def ident_text(k: TokenKind) -> String = match k { TIdent(n) => n, _ => "" }
 
 def p_word(ts: Seq[Token], c: Cursor, fits: Bool) -> Parsed[String] =
-  Parsed { value: ident_text(peek(ts, c)), next: if fits then advance(c, 1) else fail(c) }
+  Parsed { value: ident_text(peek(ts, c)), next: if fits then forward(c, 1) else fail(c) }
 
 def p_lower(ts: Seq[Token], c: Cursor) -> Parsed[String] = p_word(ts, c, lower(ident_text(peek(ts, c))))
 
@@ -422,7 +428,7 @@ def parse(ts: Seq[Token]) -> Result[Module, SyntaxError] =
 def parse_line(ts: Seq[Token]) -> Result[Line, SyntaxError] =
   let c = Cursor { at: 0, ok: true }
   let binds = peek(ts, c) == kw("let")
-  let n = p_lower(ts, advance(c, 1))
+  let n = p_lower(ts, forward(c, 1))
   let e = p_expr(ts, if binds then expect(ts, n.next, sym("=")) else c, true)
   let end = expect(ts, expect(ts, e.next, TNewline), TEnd)
   (if !end.ok then Err(error_at(ts, end.at)) else if binds then Ok(LLet(n.value, e.value)) else Ok(LExpr(e.value)))
@@ -430,24 +436,24 @@ def parse_line(ts: Seq[Token]) -> Result[Line, SyntaxError] =
 def p_header(ts: Seq[Token], c: Cursor) -> Parsed[Header] =
   let path = p_path(ts, expect(ts, c, kw("module")), [])
   let after = expect(ts, path.next, TNewline)
-  (if peek(ts, after) == TIndent then p_attributes(ts, advance(after, 1), path.value)
+  (if peek(ts, after) == TIndent then p_attributes(ts, forward(after, 1), path.value)
   else Parsed { value: Header { path: path.value, owner_names: [], edition_year: None, verify_level: None }, next: after })
 
 def p_path(ts: Seq[Token], c: Cursor, acc: Seq[String]) -> Parsed[Seq[String]] =
   let n = p_lower(ts, c)
   let all = acc ++ [n.value]
-  (if peek(ts, n.next) == sym(".") then p_path(ts, advance(n.next, 1), all) else Parsed { value: all, next: n.next })
+  (if peek(ts, n.next) == sym(".") then p_path(ts, forward(n.next, 1), all) else Parsed { value: all, next: n.next })
 
 def nat_of(k: TokenKind) -> Option[Nat] = match k { TInt(n) => Some(n), _ => None }
 
 def p_attributes(ts: Seq[Token], c: Cursor, path: Seq[String]) -> Parsed[Header] =
   let has_owners = peek(ts, c) == kw("owners")
-  let owned = (if has_owners then p_owners(ts, advance(c, 1), []) else Parsed { value: [], next: c })
+  let owned = (if has_owners then p_owners(ts, forward(c, 1), []) else Parsed { value: [], next: c })
   let has_edition = peek(ts, owned.next) == kw("edition")
   let year = nat_of(peek_at(ts, owned.next, 1))
-  let dated = (if !has_edition then owned.next else if year.is_some then expect(ts, advance(owned.next, 2), TNewline) else fail(advance(owned.next, 1)))
+  let dated = (if !has_edition then owned.next else if year.is_some then expect(ts, forward(owned.next, 2), TNewline) else fail(forward(owned.next, 1)))
   let has_verify = peek(ts, dated) == kw("verify")
-  let level = p_lower(ts, advance(dated, 1))
+  let level = p_lower(ts, forward(dated, 1))
   let leveled = (if has_verify then expect(ts, level.next, TNewline) else dated)
   let header = Header { path, owner_names: owned.value, edition_year: if has_edition then year else None, verify_level: if has_verify then Some(level.value) else None }
   Parsed { value: header, next: if has_owners || has_edition || has_verify then expect(ts, leveled, TDedent) else fail(leveled) }
@@ -462,7 +468,7 @@ def p_items(ts: Seq[Token], c: Cursor, acc: Seq[Item]) -> Parsed[Seq[Item]] =
   (if peek(ts, c) == TEnd then Parsed { value: acc, next: c } else p_items(ts, i.next, acc ++ [i.value]))
 
 def p_item(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
-  let after = advance(c, 1)
+  let after = forward(c, 1)
   match peek(ts, c) {
     TKw("type") => p_type_alias(ts, after),
     TKw("record") => p_record_decl(ts, after),
@@ -477,6 +483,7 @@ def p_item(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
     TKw("step") => p_step(ts, after),
     TKw("theorem") => p_theorem(ts, after),
     TKw("use") => p_use(ts, after),
+    TKw("uses") => p_uses(ts, after),
     _ => Parsed { value: IExample("", []), next: fail(c) }
   }
 
@@ -484,16 +491,16 @@ def p_type_alias(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
   let n = p_upper(ts, c)
   let t = p_type(ts, expect(ts, n.next, sym("=")))
   let refined = peek(ts, t.next) == kw("where")
-  let r = (if refined then p_expr(ts, advance(t.next, 1), true) else Parsed { value: EEmpty, next: t.next })
+  let r = (if refined then p_expr(ts, forward(t.next, 1), true) else Parsed { value: EEmpty, next: t.next })
   Parsed { value: ITypeAlias(n.value, t.value, if refined then Some(r.value) else None), next: expect(ts, r.next, TNewline) }
 
 def p_type_params(ts: Seq[Token], c: Cursor) -> Parsed[Seq[String]] =
-  if peek(ts, c) == sym("[") then p_upper_names(ts, advance(c, 1), []) else Parsed { value: [], next: c }
+  if peek(ts, c) == sym("[") then p_upper_names(ts, forward(c, 1), []) else Parsed { value: [], next: c }
 
 def p_upper_names(ts: Seq[Token], c: Cursor, acc: Seq[String]) -> Parsed[Seq[String]] =
   let n = p_upper(ts, c)
   let all = acc ++ [n.value]
-  (if peek(ts, n.next) == sym(",") then p_upper_names(ts, advance(n.next, 1), all) else Parsed { value: all, next: expect(ts, n.next, sym("]")) })
+  (if peek(ts, n.next) == sym(",") then p_upper_names(ts, forward(n.next, 1), all) else Parsed { value: all, next: expect(ts, n.next, sym("]")) })
 
 def p_record_decl(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
   let n = p_upper(ts, c)
@@ -531,9 +538,9 @@ def p_enum(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
 def p_variants(ts: Seq[Token], c: Cursor, acc: Seq[Variant]) -> Parsed[Seq[Variant]] =
   let n = p_upper(ts, c)
   let has_payload = peek(ts, n.next) == sym("(")
-  let ps = (if has_payload then p_types(ts, advance(n.next, 1), ")", []) else Parsed { value: [], next: n.next })
+  let ps = (if has_payload then p_types(ts, forward(n.next, 1), ")", []) else Parsed { value: [], next: n.next })
   let all = acc ++ [Variant { name: n.value, payload: ps.value }]
-  (if peek(ts, ps.next) == sym(",") then p_variants(ts, advance(ps.next, 1), all) else Parsed { value: all, next: expect(ts, ps.next, sym("}")) })
+  (if peek(ts, ps.next) == sym(",") then p_variants(ts, forward(ps.next, 1), all) else Parsed { value: all, next: expect(ts, ps.next, sym("}")) })
 
 def p_const(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
   let n = p_lower(ts, c)
@@ -553,7 +560,7 @@ def p_def(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
 
 def p_state(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
   let d = peek(ts, c)
-  let vs = p_state_vars(ts, block_start(ts, if d == kw("volatile") || d == kw("durable") then advance(c, 1) else fail(c)), [])
+  let vs = p_state_vars(ts, block_start(ts, if d == kw("volatile") || d == kw("durable") then forward(c, 1) else fail(c)), [])
   Parsed { value: IState(if d == kw("durable") then Durable else Volatile, vs.value), next: vs.next }
 
 def p_state_vars(ts: Seq[Token], c: Cursor, acc: Seq[StateVar]) -> Parsed[Seq[StateVar]] =
@@ -578,7 +585,7 @@ def p_lets(ts: Seq[Token], c: Cursor, acc: Seq[Stmt]) -> Parsed[Seq[Stmt]] =
 
 def p_arm(ts: Seq[Token], c: Cursor) -> Parsed[Arm] =
   let guarded = peek(ts, c) == kw("when")
-  let start = (if guarded || peek(ts, c) == kw("otherwise") then advance(c, 1) else fail(c))
+  let start = (if guarded || peek(ts, c) == kw("otherwise") then forward(c, 1) else fail(c))
   let g = (if guarded then p_expr(ts, start, false) else Parsed { value: EEmpty, next: start })
   let b = p_body(ts, expect(ts, g.next, sym("=>")), true)
   Parsed { value: Arm { guard: if guarded then Some(g.value) else None, body: b.value }, next: b.next }
@@ -608,6 +615,10 @@ def p_theorem(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
   let v = p_claim(ts, c)
   Parsed { value: ITheorem(v.value.name, v.value.expr), next: v.next }
 
+def p_uses(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
+  let ps = p_param_list(ts, c, TNewline, [])
+  Parsed { value: IUses(ps.value), next: ps.next }
+
 def p_use(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
   let first = p_lower(ts, c)
   p_use_path(ts, expect(ts, first.next, sym(".")), [first.value])
@@ -615,36 +626,36 @@ def p_use(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
 def p_use_path(ts: Seq[Token], c: Cursor, path: Seq[String]) -> Parsed[Item] =
   let k = peek(ts, c)
   let n = p_any_case(ts, c)
-  (if k == sym("{") then p_use_names(ts, advance(c, 1), path, [])
-  else if lower(ident_text(k)) && peek_at(ts, c, 1) == sym(".") then p_use_path(ts, advance(c, 2), path ++ [ident_text(k)])
+  (if k == sym("{") then p_use_names(ts, forward(c, 1), path, [])
+  else if lower(ident_text(k)) && peek_at(ts, c, 1) == sym(".") then p_use_path(ts, forward(c, 2), path ++ [ident_text(k)])
   else Parsed { value: IUse(path, [n.value]), next: expect(ts, n.next, TNewline) })
 
 def p_use_names(ts: Seq[Token], c: Cursor, path: Seq[String], acc: Seq[String]) -> Parsed[Item] =
   let n = p_any_case(ts, c)
   let all = acc ++ [n.value]
   let close = (if all.len >= 2 then expect(ts, n.next, sym("}")) else fail(n.next))
-  (if peek(ts, n.next) == sym(",") then p_use_names(ts, advance(n.next, 1), path, all)
+  (if peek(ts, n.next) == sym(",") then p_use_names(ts, forward(n.next, 1), path, all)
   else Parsed { value: IUse(path, all), next: expect(ts, close, TNewline) })
 
 def p_type(ts: Seq[Token], c: Cursor) -> Parsed[TypeRef] =
   let n = p_upper(ts, c)
   let has_args = peek(ts, n.next) == sym("[")
-  let args = (if has_args then p_types(ts, advance(n.next, 1), "]", []) else Parsed { value: [], next: n.next })
+  let args = (if has_args then p_types(ts, forward(n.next, 1), "]", []) else Parsed { value: [], next: n.next })
   Parsed { value: TypeRef { name: n.value, args: args.value }, next: args.next }
 
 def p_types(ts: Seq[Token], c: Cursor, close: String, acc: Seq[TypeRef]) -> Parsed[Seq[TypeRef]] =
   let t = p_type(ts, c)
   let all = acc ++ [t.value]
-  (if peek(ts, t.next) == sym(",") then p_types(ts, advance(t.next, 1), close, all) else Parsed { value: all, next: expect(ts, t.next, sym(close)) })
+  (if peek(ts, t.next) == sym(",") then p_types(ts, forward(t.next, 1), close, all) else Parsed { value: all, next: expect(ts, t.next, sym(close)) })
 
 def p_params(ts: Seq[Token], c: Cursor) -> Parsed[Seq[Param]] =
-  (if peek(ts, c) == sym(")") then Parsed { value: [], next: advance(c, 1) } else p_param_list(ts, c, ")", []))
+  (if peek(ts, c) == sym(")") then Parsed { value: [], next: forward(c, 1) } else p_param_list(ts, c, sym(")"), []))
 
-def p_param_list(ts: Seq[Token], c: Cursor, close: String, acc: Seq[Param]) -> Parsed[Seq[Param]] =
+def p_param_list(ts: Seq[Token], c: Cursor, close: TokenKind, acc: Seq[Param]) -> Parsed[Seq[Param]] =
   let n = p_lower(ts, c)
   let t = p_type(ts, expect(ts, n.next, sym(":")))
   let all = acc ++ [Param { name: n.value, ty: t.value }]
-  (if peek(ts, t.next) == sym(",") then p_param_list(ts, advance(t.next, 1), close, all) else Parsed { value: all, next: expect(ts, t.next, sym(close)) })
+  (if peek(ts, t.next) == sym(",") then p_param_list(ts, forward(t.next, 1), close, all) else Parsed { value: all, next: expect(ts, t.next, close) })
 
 def p_let(ts: Seq[Token], c: Cursor) -> Parsed[Stmt] =
   let n = p_lower(ts, expect(ts, c, kw("let")))
@@ -653,7 +664,7 @@ def p_let(ts: Seq[Token], c: Cursor) -> Parsed[Stmt] =
 
 def p_assign(ts: Seq[Token], c: Cursor) -> Parsed[Stmt] =
   let n = ident_text(peek(ts, c))
-  let target = (if strip_prime(n) != n && lower(strip_prime(n)) then advance(c, 1) else fail(c))
+  let target = (if strip_prime(n) != n && lower(strip_prime(n)) then forward(c, 1) else fail(c))
   let e = p_expr(ts, expect(ts, target, sym("=")), true)
   Parsed { value: SAssign(strip_prime(n), e.value), next: expect(ts, e.next, TNewline) }
 
@@ -666,18 +677,23 @@ def p_repeat(ts: Seq[Token], c: Cursor) -> Parsed[Stmt] =
   let body = p_stmts(ts, block_start(ts, n.next), [])
   Parsed { value: SRepeat(n.value, body.value), next: body.next }
 
+def p_advance(ts: Seq[Token], c: Cursor) -> Parsed[Stmt] =
+  let e = p_expr(ts, c, true)
+  Parsed { value: SAdvance(e.value), next: expect(ts, e.next, TNewline) }
+
 def p_stmt(ts: Seq[Token], c: Cursor) -> Parsed[Stmt] =
   match peek(ts, c) {
     TKw("let") => p_let(ts, c),
-    TKw("check") => p_check(ts, advance(c, 1)),
-    TKw("repeat") => p_repeat(ts, advance(c, 1)),
+    TKw("check") => p_check(ts, forward(c, 1)),
+    TKw("repeat") => p_repeat(ts, forward(c, 1)),
+    TKw("advance") => p_advance(ts, forward(c, 1)),
     _ => Parsed { value: SCheck(EEmpty), next: fail(c) }
   }
 
 def p_stmts(ts: Seq[Token], c: Cursor, acc: Seq[Stmt]) -> Parsed[Seq[Stmt]] =
   let s = p_stmt(ts, c)
   let all = acc ++ [s.value]
-  (if [kw("let"), kw("check"), kw("repeat")].contains(peek(ts, s.next)) then p_stmts(ts, s.next, all)
+  (if [kw("let"), kw("check"), kw("repeat"), kw("advance")].contains(peek(ts, s.next)) then p_stmts(ts, s.next, all)
   else Parsed { value: all, next: expect(ts, s.next, TDedent) })
 
 def p_body(ts: Seq[Token], c: Cursor, assigns: Bool) -> Parsed[Body] =
@@ -699,8 +715,8 @@ def lambda_ahead(ts: Seq[Token], c: Cursor) -> Bool =
 
 def p_expr(ts: Seq[Token], c: Cursor, top: Bool) -> Parsed[Expr] =
   let k = peek(ts, c)
-  (if top && k == kw("if") then p_if(ts, advance(c, 1))
-  else if top && (k == kw("forall") || k == kw("exists")) then p_quant(ts, advance(c, 1), token_text(k))
+  (if top && k == kw("if") then p_if(ts, forward(c, 1))
+  else if top && (k == kw("forall") || k == kw("exists")) then p_quant(ts, forward(c, 1), token_text(k))
   else if top && lambda_ahead(ts, c) then p_lambda(ts, c)
   else p_binary(ts, c, 2))
 
@@ -711,19 +727,19 @@ def p_if(ts: Seq[Token], c: Cursor) -> Parsed[Expr] =
   Parsed { value: EIf(cond.value, a.value, b.value), next: b.next }
 
 def p_quant(ts: Seq[Token], c: Cursor, q: String) -> Parsed[Expr] =
-  let ps = p_param_list(ts, c, ":", [])
+  let ps = p_param_list(ts, c, sym(":"), [])
   let b = p_expr(ts, ps.next, true)
   Parsed { value: EQuant(q, ps.value, b.value), next: b.next }
 
 def p_lambda(ts: Seq[Token], c: Cursor) -> Parsed[Expr] =
-  let ps = (if peek(ts, c) == sym("(") then p_names(ts, advance(c, 1), ")", []) else Parsed { value: [ident_text(peek(ts, c))], next: advance(c, 1) })
+  let ps = (if peek(ts, c) == sym("(") then p_names(ts, forward(c, 1), ")", []) else Parsed { value: [ident_text(peek(ts, c))], next: forward(c, 1) })
   let b = p_expr(ts, expect(ts, ps.next, sym("=>")), true)
   Parsed { value: ELambda(ps.value, b.value), next: b.next }
 
 def p_names(ts: Seq[Token], c: Cursor, close: String, acc: Seq[String]) -> Parsed[Seq[String]] =
   let n = p_lower(ts, c)
   let all = acc ++ [n.value]
-  (if peek(ts, n.next) == sym(",") then p_names(ts, advance(n.next, 1), close, all) else Parsed { value: all, next: expect(ts, n.next, sym(close)) })
+  (if peek(ts, n.next) == sym(",") then p_names(ts, forward(n.next, 1), close, all) else Parsed { value: all, next: expect(ts, n.next, sym(close)) })
 
 def binary_op(ts: Seq[Token], c: Cursor) -> String =
   let k = peek(ts, c)
@@ -738,13 +754,13 @@ def p_binary_from(ts: Seq[Token], left: Parsed[Expr], min: Nat) -> Parsed[Expr] 
 
 def p_right(ts: Seq[Token], left: Parsed[Expr], op: String) -> Parsed[Expr] =
   let p = binary_prec(op)
-  let right = p_binary(ts, advance(left.next, if op == "!in" then 2 else 1), if op == "==>" then p else p + 1)
+  let right = p_binary(ts, forward(left.next, if op == "!in" then 2 else 1), if op == "==>" then p else p + 1)
   let chained = p == 5 && binary_prec(binary_op(ts, right.next)) == 5
   Parsed { value: EBinary(op, left.value, right.value), next: if chained then fail(right.next) else right.next }
 
 def p_unary(ts: Seq[Token], c: Cursor) -> Parsed[Expr] =
   let k = peek(ts, c)
-  (if k == sym("-") || k == sym("!") then p_negated(ts, advance(c, 1), token_text(k)) else p_postfix(ts, p_primary(ts, c)))
+  (if k == sym("-") || k == sym("!") then p_negated(ts, forward(c, 1), token_text(k)) else p_postfix(ts, p_primary(ts, c)))
 
 def p_negated(ts: Seq[Token], c: Cursor, op: String) -> Parsed[Expr] =
   let x = p_unary(ts, c)
@@ -752,7 +768,7 @@ def p_negated(ts: Seq[Token], c: Cursor, op: String) -> Parsed[Expr] =
 
 def p_postfix(ts: Seq[Token], e: Parsed[Expr]) -> Parsed[Expr] =
   let k = peek(ts, e.next)
-  let after = advance(e.next, 1)
+  let after = forward(e.next, 1)
   (if k == sym("(") then p_postfix(ts, p_call(ts, e.value, after))
   else if k == sym(".") then p_postfix(ts, p_field(ts, e.value, after))
   else if k == sym("[") then p_postfix(ts, p_index(ts, e.value, after))
@@ -760,14 +776,14 @@ def p_postfix(ts: Seq[Token], e: Parsed[Expr]) -> Parsed[Expr] =
 
 def p_call(ts: Seq[Token], f: Expr, c: Cursor) -> Parsed[Expr] =
   let named = lower(ident_text(peek(ts, c))) && peek_at(ts, c, 1) == sym(":")
-  let args = (if peek(ts, c) == sym(")") then Parsed { value: [], next: advance(c, 1) } else p_args(ts, c, named, []))
+  let args = (if peek(ts, c) == sym(")") then Parsed { value: [], next: forward(c, 1) } else p_args(ts, c, named, []))
   Parsed { value: ECall(f, args.value), next: args.next }
 
 def p_args(ts: Seq[Token], c: Cursor, named: Bool, acc: Seq[Arg]) -> Parsed[Seq[Arg]] =
   let n = p_lower(ts, c)
   let v = p_expr(ts, if named then expect(ts, n.next, sym(":")) else c, true)
   let all = acc ++ [Arg { name: if named then Some(n.value) else None, value: v.value }]
-  (if peek(ts, v.next) == sym(",") then p_args(ts, advance(v.next, 1), named, all) else Parsed { value: all, next: expect(ts, v.next, sym(")")) })
+  (if peek(ts, v.next) == sym(",") then p_args(ts, forward(v.next, 1), named, all) else Parsed { value: all, next: expect(ts, v.next, sym(")")) })
 
 def p_field(ts: Seq[Token], t: Expr, c: Cursor) -> Parsed[Expr] =
   let n = p_lower(ts, c)
@@ -778,7 +794,7 @@ def p_index(ts: Seq[Token], t: Expr, c: Cursor) -> Parsed[Expr] =
   Parsed { value: EIndex(t, k.value), next: expect(ts, k.next, sym("]")) }
 
 def p_primary(ts: Seq[Token], c: Cursor) -> Parsed[Expr] =
-  let after = advance(c, 1)
+  let after = forward(c, 1)
   match peek(ts, c) {
     TInt(n) => Parsed { value: EInt(n), next: after },
     TStr(s) => Parsed { value: EStr(s), next: after },
@@ -788,7 +804,7 @@ def p_primary(ts: Seq[Token], c: Cursor) -> Parsed[Expr] =
     TSym("(") => p_paren(ts, after),
     TSym("[") => p_seq(ts, after),
     TSym("{") => p_set(ts, after),
-    TIdent(n) => (if upper(n) && peek_at(ts, c, 1) == sym("{") then p_record(ts, advance(c, 2), n)
+    TIdent(n) => (if upper(n) && peek_at(ts, c, 1) == sym("{") then p_record(ts, forward(c, 2), n)
       else Parsed { value: EVar(n), next: if var_name(n) then after else fail(c) }),
     THole(n) => Parsed { value: EHole(n), next: if lower(n) then after else fail(c) },
     _ => Parsed { value: EEmpty, next: fail(c) }
@@ -801,14 +817,14 @@ def p_paren(ts: Seq[Token], c: Cursor) -> Parsed[Expr] =
 def p_exprs(ts: Seq[Token], c: Cursor, close: String, acc: Seq[Expr]) -> Parsed[Seq[Expr]] =
   let x = p_expr(ts, c, true)
   let all = acc ++ [x.value]
-  (if peek(ts, x.next) == sym(",") then p_exprs(ts, advance(x.next, 1), close, all) else Parsed { value: all, next: expect(ts, x.next, sym(close)) })
+  (if peek(ts, x.next) == sym(",") then p_exprs(ts, forward(x.next, 1), close, all) else Parsed { value: all, next: expect(ts, x.next, sym(close)) })
 
 def p_seq(ts: Seq[Token], c: Cursor) -> Parsed[Expr] =
-  let xs = (if peek(ts, c) == sym("]") then Parsed { value: [], next: advance(c, 1) } else p_exprs(ts, c, "]", []))
+  let xs = (if peek(ts, c) == sym("]") then Parsed { value: [], next: forward(c, 1) } else p_exprs(ts, c, "]", []))
   Parsed { value: ESeq(xs.value), next: xs.next }
 
 def p_set(ts: Seq[Token], c: Cursor) -> Parsed[Expr] =
-  let xs = (if peek(ts, c) == sym("}") then Parsed { value: [], next: advance(c, 1) } else p_exprs(ts, c, "}", []))
+  let xs = (if peek(ts, c) == sym("}") then Parsed { value: [], next: forward(c, 1) } else p_exprs(ts, c, "}", []))
   Parsed { value: if xs.value.len == 0 then EEmpty else ESet(xs.value), next: xs.next }
 
 def p_match(ts: Seq[Token], c: Cursor) -> Parsed[Expr] =
@@ -820,24 +836,24 @@ def p_match_arms(ts: Seq[Token], c: Cursor, acc: Seq[MatchArm]) -> Parsed[Seq[Ma
   let p = p_pattern(ts, c)
   let b = p_expr(ts, expect(ts, p.next, sym("=>")), true)
   let all = acc ++ [MatchArm { pattern: p.value, body: b.value }]
-  (if peek(ts, b.next) == sym(",") then p_match_arms(ts, advance(b.next, 1), all) else Parsed { value: all, next: expect(ts, b.next, sym("}")) })
+  (if peek(ts, b.next) == sym(",") then p_match_arms(ts, forward(b.next, 1), all) else Parsed { value: all, next: expect(ts, b.next, sym("}")) })
 
 def p_record(ts: Seq[Token], c: Cursor, n: String) -> Parsed[Expr] =
   let has_base = peek(ts, c) == sym("..")
-  let base = (if has_base then p_expr(ts, advance(c, 1), true) else Parsed { value: EEmpty, next: c })
+  let base = (if has_base then p_expr(ts, forward(c, 1), true) else Parsed { value: EEmpty, next: c })
   let more = (if has_base then peek(ts, base.next) == sym(",") else peek(ts, base.next) != sym("}"))
-  let fs = (if more then p_field_inits(ts, if has_base then advance(base.next, 1) else base.next, []) else Parsed { value: [], next: expect(ts, base.next, sym("}")) })
+  let fs = (if more then p_field_inits(ts, if has_base then forward(base.next, 1) else base.next, []) else Parsed { value: [], next: expect(ts, base.next, sym("}")) })
   Parsed { value: ERecord(n, if has_base then Some(base.value) else None, fs.value), next: fs.next }
 
 def p_field_inits(ts: Seq[Token], c: Cursor, acc: Seq[FieldInit]) -> Parsed[Seq[FieldInit]] =
   let n = p_lower(ts, c)
   let valued = peek(ts, n.next) == sym(":")
-  let v = (if valued then p_expr(ts, advance(n.next, 1), true) else Parsed { value: EEmpty, next: n.next })
+  let v = (if valued then p_expr(ts, forward(n.next, 1), true) else Parsed { value: EEmpty, next: n.next })
   let all = acc ++ [FieldInit { name: n.value, value: if valued then Some(v.value) else None }]
-  (if peek(ts, v.next) == sym(",") then p_field_inits(ts, advance(v.next, 1), all) else Parsed { value: all, next: expect(ts, v.next, sym("}")) })
+  (if peek(ts, v.next) == sym(",") then p_field_inits(ts, forward(v.next, 1), all) else Parsed { value: all, next: expect(ts, v.next, sym("}")) })
 
 def p_pattern(ts: Seq[Token], c: Cursor) -> Parsed[Pattern] =
-  let after = advance(c, 1)
+  let after = forward(c, 1)
   match peek(ts, c) {
     TInt(n) => Parsed { value: PInt(n), next: after },
     TStr(s) => Parsed { value: PStr(s), next: after },
@@ -852,13 +868,13 @@ def p_pattern(ts: Seq[Token], c: Cursor) -> Parsed[Pattern] =
 
 def p_ctor_pattern(ts: Seq[Token], c: Cursor, n: String) -> Parsed[Pattern] =
   let has_args = peek(ts, c) == sym("(")
-  let ps = (if has_args then p_patterns(ts, advance(c, 1), []) else Parsed { value: [], next: c })
+  let ps = (if has_args then p_patterns(ts, forward(c, 1), []) else Parsed { value: [], next: c })
   Parsed { value: PCtor(n, ps.value), next: ps.next }
 
 def p_patterns(ts: Seq[Token], c: Cursor, acc: Seq[Pattern]) -> Parsed[Seq[Pattern]] =
   let p = p_pattern(ts, c)
   let all = acc ++ [p.value]
-  (if peek(ts, p.next) == sym(",") then p_patterns(ts, advance(p.next, 1), all) else Parsed { value: all, next: expect(ts, p.next, sym(")")) })
+  (if peek(ts, p.next) == sym(",") then p_patterns(ts, forward(p.next, 1), all) else Parsed { value: all, next: expect(ts, p.next, sym(")")) })
 
 theorem emit_is_injective:
   forall a: Module, b: Module: well_formed(a) && well_formed(b) && emit(a) == emit(b) ==> a == b
@@ -908,7 +924,7 @@ const int_type: TypeRef = TypeRef { name: "Int", args: [] }
 
 const bool_type: TypeRef = TypeRef { name: "Bool", args: [] }
 
-const every_form_src: String = "module m\n  owners ju_core\n  edition 2027\n  verify standard\ntype Small = Int where self < 10\nrecord R\n  a: Int\n  invariant pos: a > 0\nenum E { A, B(Int, Seq[Int]) }\nconst k: Bool = [1].all(x => x > 0) && {}.all((a, b) => a == b)\ndef f(r: R) -> Int =\n  let y = r.a\n  match B(y, [y]) { A => 0, B(z, _) => (if z > 0 then z else -z) }\nstate volatile\n  n: Nat = 0\naction inc(by: Nat) -> Nat\n  let m = n + by\n  when m < 10 =>\n    n' = m\n    m\n  otherwise => n\nquery get() -> Nat\n  otherwise => n\ninvariant small: n < 10\nexample e\n  check f(R { a: 1 }) == 1 && !(1 !in {1, 2}) ==> {}.len == 0\n  repeat 2\n    let s = R { ..R { a: 1 }, a: 2 }\nuse a.b.{x, Y}\nuse a.c\ndef g(x: Int) -> Int\n  ensures exists y: Int: y > x\nrecord Pair[T, U]\n  a: T\n  b: U\nenum Tree[T] { Leaf, Node(T, Seq[Tree[T]]) }\ndef swap[T, U](p: Pair[T, U]) -> Pair[U, T] = Pair { a: p.b, b: p.a }\ndef same[T](x: T) -> T\n  ensures result == x\ntheorem t:\n  forall z: Seq[Int], n: Nat: z.len >= 0\nstep property up:\n  n' >= n\ndef later(x: Int) -> Int = ?decide\n"
+const every_form_src: String = "module m\n  owners ju_core\n  edition 2027\n  verify standard\ntype Small = Int where self < 10\nrecord R\n  a: Int\n  invariant pos: a > 0\nenum E { A, B(Int, Seq[Int]) }\nconst k: Bool = [1].all(x => x > 0) && {}.all((a, b) => a == b)\ndef f(r: R) -> Int =\n  let y = r.a\n  match B(y, [y]) { A => 0, B(z, _) => (if z > 0 then z else -z) }\nstate volatile\n  n: Nat = 0\naction inc(by: Nat) -> Nat\n  let m = n + by\n  when m < 10 =>\n    n' = m\n    m\n  otherwise => n\nquery get() -> Nat\n  otherwise => n\ninvariant small: n < 10\nexample e\n  check f(R { a: 1 }) == 1 && !(1 !in {1, 2}) ==> {}.len == 0\n  repeat 2\n    let s = R { ..R { a: 1 }, a: 2 }\nuse a.b.{x, Y}\nuse a.c\ndef g(x: Int) -> Int\n  ensures exists y: Int: y > x\nrecord Pair[T, U]\n  a: T\n  b: U\nenum Tree[T] { Leaf, Node(T, Seq[Tree[T]]) }\ndef swap[T, U](p: Pair[T, U]) -> Pair[U, T] = Pair { a: p.b, b: p.a }\ndef same[T](x: T) -> T\n  ensures result == x\ntheorem t:\n  forall z: Seq[Int], n: Nat: z.len >= 0\nstep property up:\n  n' >= n\ndef later(x: Int) -> Int = ?decide\nuses clock: Clock, rng: Rng\nexample waits\n  advance 2\n  check true\n"
 
 example parse_inverts_emit_on_every_form
   let ts = lex(every_form_src).unwrap()

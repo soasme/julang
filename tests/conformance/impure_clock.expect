@@ -1,0 +1,4 @@
+$ ju0 check impure_clock.ju
+exit 2
+--- stderr
+error[E314] impure_clock.ju: def stamp cannot use capability clock
