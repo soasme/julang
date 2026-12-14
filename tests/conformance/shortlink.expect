@@ -1,0 +1,7 @@
+$ ju0 check shortlink.ju
+exit 0
+--- stdout
+skip live_without_expiry
+ok   expired_link_is_gone
+ok   fourth_call_is_limited
+examples: 2, failed: 0

@@ -119,9 +119,11 @@ record Found
 record Traced
   found: Option[Found]
   traces: Nat
+  uncalled: Seq[String]
 
 record Walk
   found: Option[Found]
+  calls: Seq[Call]
   seed: Nat
 
 record Step
@@ -154,23 +156,28 @@ def take_step(p: Program, names: Seq[String], st: Map[String, Value], s: Nat) ->
   })
 
 def walk(p: Program, names: Seq[String], st: Map[String, Value], k: Nat, calls: Seq[Call], s: Nat) -> Walk =
-  if k >= steps then Walk { found: None, seed: s } else walk_on(p, names, k, calls, take_step(p, names, st, s))
+  if k >= steps then Walk { found: None, calls, seed: s } else walk_on(p, names, k, calls, take_step(p, names, st, s))
 
 def walk_on(p: Program, names: Seq[String], k: Nat, calls: Seq[Call], x: Step) -> Walk =
   let made = calls ++ (match x.call { Some(c) => [c], None => [] })
   match x.error {
-    Some(msg) => Walk { found: Some(Found { calls: made, error: msg }), seed: x.seed },
+    Some(msg) => Walk { found: Some(Found { calls: made, error: msg }), calls: made, seed: x.seed },
     None => walk(p, names, x.st, k + 1, made, x.seed)
   }
 
-def search(p: Program, names: Seq[String], t: Nat, s: Nat) -> Traced =
-  if t >= traces || names.len == 0 then Traced { found: None, traces: t } else search_on(p, names, t, walk(p, names, p.initial, 0, [], s))
+def search(p: Program, names: Seq[String], t: Nat, s: Nat, called: Set[String]) -> Traced =
+  (if t >= traces || names.len == 0 then Traced { found: None, traces: t, uncalled: names.filter(n => !called.contains(n)) }
+  else search_on(p, names, t, walk(p, names, p.initial, 0, [], s), called))
 
-def search_on(p: Program, names: Seq[String], t: Nat, w: Walk) -> Traced =
+def search_on(p: Program, names: Seq[String], t: Nat, w: Walk, called: Set[String]) -> Traced =
+  let now = called_ops(called, w.calls)
   match w.found {
-    Some(f) => Traced { found: Some(shrink(p, f, 0)), traces: t + 1 },
-    None => search(p, names, t + 1, next_seed(w.seed))
+    Some(f) => Traced { found: Some(shrink(p, f, 0)), traces: t + 1, uncalled: names.filter(n => !now.contains(n)) },
+    None => search(p, names, t + 1, next_seed(w.seed), now)
   }
+
+def called_ops(s: Set[String], cs: Seq[Call]) -> Set[String] =
+  if cs.len == 0 then s else called_ops(s.add(cs[0].op), cs.slice(1, cs.len))
 
 def replay(p: Program, calls: Seq[Call], st: Map[String, Value], done: Seq[Call]) -> Option[Found] =
   (if calls.len == 0 then None
@@ -201,7 +208,7 @@ def narrow_to(p: Program, f: Found, j: Nat, k: Nat, vs: Seq[Value]) -> Found =
 def narrow_on(p: Program, f: Found, j: Nat, k: Nat, vs: Seq[Value], g: Option[Found]) -> Found =
   if g.any(x => x.error == f.error) then shrink(p, g.unwrap(), 0) else narrow_to(p, f, j, k, vs.slice(1, vs.len))
 
-def explore(p: Program) -> Traced = search(p, p.ops.keys.to_seq, 0, 1)
+def explore(p: Program) -> Traced = search(p, p.ops.keys.to_seq, 0, 1, {})
 
 record Tried
   name: String
@@ -304,7 +311,7 @@ def stuck(p: Program, f: Found, i: Nat) -> Bool =
   i >= f.calls.len || (!replay(p, without(f.calls, i), p.initial, []).any(g => g.error == f.error) && stuck(p, f, i + 1))
 
 example guarded_actions_keep_invariants
-  check explored(guarded_src) == Traced { found: None, traces: 100 }
+  check explored(guarded_src) == Traced { found: None, traces: 100, uncalled: [] }
 
 example invariants_are_searched
   check explored(leaky_src).found.map(f => f.error) == Some("error[E412] invariant small violated")

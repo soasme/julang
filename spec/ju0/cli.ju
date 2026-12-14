@@ -124,7 +124,8 @@ def witness_line(t: Tried) -> String =
 def tried_lines(t: Tried) -> String = result_line(CheckResult { name: t.name, outcome: t.outcome }) ++ witness_line(t)
 
 def trace_lines(t: Traced) -> String =
-  match t.found { None => "", Some(f) => "FAIL " ++ f.error ++ "\n" ++ join(f.calls.map(c => "  " ++ call_text(c) ++ "\n")) }
+  ((match t.found { None => "", Some(f) => "FAIL " ++ f.error ++ "\n" ++ join(f.calls.map(c => "  " ++ call_text(c) ++ "\n")) })
+  ++ (if t.uncalled.len == 0 then "" else "never called: " ++ join_sep(t.uncalled, ", ") ++ "\n"))
 
 def explore_report(ts: Seq[Tried], t: Traced) -> CliOutput =
   let failed = ts.filter(x => is_failure(CheckResult { name: x.name, outcome: x.outcome })).len
@@ -289,6 +290,9 @@ example exploring_samples_theorems
 
 example exploring_skips_what_cannot_run
   check explore_sources(one("declared.ju", declared_src)).stdout == "skip sorted_keeps_length\ntheorems: 1, failed: 0\ntraces: 0, failed: 0\n"
+
+example exploring_names_what_never_ran
+  check explore_sources(one("m.ju", "module m\ntype Code = String where self.len == 7\nstate volatile\n  n: Nat = 0\naction put(c: Code) -> Nat\n  otherwise =>\n    n' = n + 1\n    n'\nquery get() -> Nat\n  otherwise => n\n")).stdout == "never called: put\ntheorems: 0, failed: 0\ntraces: 100, failed: 0\n"
 
 example exploring_reports_a_failing_trace
   check explore_sources(one("boom.ju", "module boom\nquery boom() -> Nat\n  otherwise => 1 / 0\n")) == CliOutput {
