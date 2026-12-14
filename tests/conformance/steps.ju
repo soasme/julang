@@ -1,0 +1,24 @@
+module ledger
+
+state volatile
+  balance: Int = 0
+  history: Seq[Int] = []
+
+action post(amount: Int) -> Int
+  when amount == 0 => balance
+  otherwise =>
+    balance' = balance + amount
+    history' = history ++ [amount]
+    balance'
+
+action undo() -> Int
+  when history.len == 0 => balance
+  otherwise =>
+    balance' = balance - history[history.len - 1]
+    balance'
+
+step property history_only_grows:
+  history'.len >= history.len
+
+step property balance_moves_with_history:
+  balance' == balance || history'.len > history.len

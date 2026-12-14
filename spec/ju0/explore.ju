@@ -143,7 +143,7 @@ def run_call(p: Program, c: Call, st: Map[String, Value]) -> Result[Map[String, 
     })
   }
 
-def step(p: Program, names: Seq[String], st: Map[String, Value], s: Nat) -> Step =
+def take_step(p: Program, names: Seq[String], st: Map[String, Value], s: Nat) -> Step =
   let n = names[roll(s, names.len)]
   let xs = gen_all(p, op_of(p, n).params.map(q => q.ty), depth, next_seed(s), [])
   let c = Call { op: n, args: fields_of(op_of(p, n).params.map(q => FieldDecl { name: q.name, ty: q.ty }), xs.value, 0, []) }
@@ -154,7 +154,7 @@ def step(p: Program, names: Seq[String], st: Map[String, Value], s: Nat) -> Step
   })
 
 def walk(p: Program, names: Seq[String], st: Map[String, Value], k: Nat, calls: Seq[Call], s: Nat) -> Walk =
-  if k >= steps then Walk { found: None, seed: s } else walk_on(p, names, k, calls, step(p, names, st, s))
+  if k >= steps then Walk { found: None, seed: s } else walk_on(p, names, k, calls, take_step(p, names, st, s))
 
 def walk_on(p: Program, names: Seq[String], k: Nat, calls: Seq[Call], x: Step) -> Walk =
   let made = calls ++ (match x.call { Some(c) => [c], None => [] })

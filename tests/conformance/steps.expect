@@ -1,0 +1,8 @@
+$ ju0 explore steps.ju
+exit 1
+--- stdout
+FAIL error[E422] step property balance_moves_with_history violated
+  post(amount: 1)
+  undo()
+theorems: 0, failed: 0
+traces: 1, failed: 1

@@ -34,7 +34,7 @@ record Closure
 enum EvalError {
   NameError(String), TypeMismatch(String), DivByZero, MissingKey(Value), IndexOutOfRange(Int),
   UnwrapNone, UnwrapErr(Value), NoArmMatched(String), NoMatch(Value),
-  BoundaryFailed(String, Value), RefinementFailed(String, Value), InvariantViolated(String),
+  BoundaryFailed(String, Value), RefinementFailed(String, Value), InvariantViolated(String), StepViolated(String),
   FieldError(String), ArityError(String), ContextError(String), UnassignedPrime(String),
   FunctionValue, NoMethod(String), Declarative(String), Quantifier(String), TooDeep(String)
 }
@@ -76,6 +76,7 @@ record Program
   ops: Map[String, OpInfo]
   vars: Seq[StateVar]
   invariants: Seq[NamedExpr]
+  steps: Seq[NamedExpr]
   checks: Seq[Check]
   initial: Map[String, Value]
   decls: Set[String]
@@ -247,7 +248,7 @@ def value_names(i: Item) -> Seq[String] =
     _ => []
   }
 
-def invariant_names(i: Item) -> Seq[String] = match i { IInvariant(v) => [v.name], _ => [] }
+def invariant_names(i: Item) -> Seq[String] = match i { IInvariant(v) => [v.name], IStep(v) => [v.name], _ => [] }
 
 def check_names(i: Item) -> Seq[String] = match i { IExample(n, _) => [n], ITheorem(n, _) => [n], _ => [] }
 
@@ -360,6 +361,7 @@ def item_uses(i: Item) -> Seq[Uses] =
     IState(_, vs) => vs.map(v => Uses { what: "state " ++ v.name, names: free_names(v.init, []), pure: true }),
     IOp(k, n, ps, _, lets, arms) => [Uses { what: (if k == QueryOp then "query " else "action ") ++ n, names: op_names(lets, arms, ps.map(q => q.name)), pure: false }],
     IInvariant(v) => [Uses { what: "invariant " ++ v.name, names: free_names(v.expr, []), pure: false }],
+    IStep(v) => [Uses { what: "step property " ++ v.name, names: free_names(v.expr, []), pure: false }],
     IDeclared(n, _, ps, _, e) => [Uses { what: "def " ++ n, names: free_names(e, ps.map(q => q.name) ++ ["result"]), pure: true }],
     ITheorem(n, e) => [Uses { what: "theorem " ++ n, names: free_names(e, []), pure: true }],
     _ => []
@@ -409,6 +411,7 @@ def add_item(p: Program, it: Item) -> Program =
     IState(_, vs) => Program { ..p, vars: p.vars ++ vs },
     IOp(k, n, ps, t, lets, arms) => Program { ..p, ops: p.ops.put(n, OpInfo { kind: k, params: ps, ret: t, lets, arms }) },
     IInvariant(v) => Program { ..p, invariants: p.invariants ++ [v] },
+    IStep(v) => Program { ..p, steps: p.steps ++ [v] },
     IExample(n, ss) => Program { ..p, checks: p.checks ++ [CExample(n, ss)] },
     IUse(_, _) => p,
     IDeclared(n, _, _, _, _) => Program { ..p, decls: p.decls.add(n) },
@@ -419,7 +422,7 @@ def add_items(p: Program, items: Seq[Item], i: Nat) -> Program =
   if i >= items.len then p else add_items(add_item(p, items[i]), items, i + 1)
 
 def skeleton(m: Module) -> Program =
-  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {}, depth: 0 }, m.items, 0)
+  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], steps: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {}, depth: 0 }, m.items, 0)
 
 record ImportName
   name: String
@@ -540,17 +543,20 @@ def init_state(p: Program, i: Nat, st: Map[String, Value]) -> Result[Program, St
       Ok(v) => init_state(p, i + 1, st.put(p.vars[i].name, v)),
       Err(x) => Err(StateInitFailed(p.vars[i].name, x))
     })
-  else match failing_invariant(p, st, 0) {
+  else match failing(p, {}, st, p.invariants, 0) {
     Some(n) => Err(InitialInvariantFailed(n)),
     None => Ok(Program { ..p, initial: st })
   })
 
-def failing_invariant(p: Program, st: Map[String, Value], i: Nat) -> Option[String] =
-  (if i >= p.invariants.len then None
-  else match eval(p, Read, {}, st, p.invariants[i].expr) {
-    Ok(o) => (if o.value == VBool(true) then failing_invariant(p, st, i + 1) else Some(p.invariants[i].name)),
-    Err(_) => Some(p.invariants[i].name)
+def failing(p: Program, env: Map[String, Value], st: Map[String, Value], cs: Seq[NamedExpr], i: Nat) -> Option[String] =
+  (if i >= cs.len then None
+  else match eval(p, Read, env, st, cs[i].expr) {
+    Ok(o) => (if o.value == VBool(true) then failing(p, env, st, cs, i + 1) else Some(cs[i].name)),
+    Err(_) => Some(cs[i].name)
   })
+
+def primed(vs: Seq[StateVar], st: Map[String, Value], env: Map[String, Value]) -> Map[String, Value] =
+  if vs.len == 0 then env else primed(vs.slice(1, vs.len), st, env.put(vs[0].name ++ "'", st.get(vs[0].name).unwrap()))
 
 def mismatch(t: TypeRef, v: Value) -> Result[Value, EvalError] = Err(BoundaryFailed(type_text(t), v))
 
@@ -1002,9 +1008,12 @@ def apply_updates(p: Program, st: Map[String, Value], ups: Seq[FieldValue]) -> R
 def finish_step(p: Program, op: OpInfo, st: Map[String, Value], r: ArmResult) -> Result[Out, EvalError] =
   match coerce(p, op.ret, r.value) {
     Ok(v) => (match apply_updates(p, st, r.updates) {
-      Ok(st2) => (if op.kind == QueryOp then ok(v, st) else match failing_invariant(p, st2, 0) {
+      Ok(st2) => (if op.kind == QueryOp then ok(v, st) else match failing(p, {}, st2, p.invariants, 0) {
         Some(name) => Err(InvariantViolated(name)),
-        None => ok(v, st2)
+        None => (match failing(p, primed(p.vars, st2, {}), st, p.steps, 0) {
+          Some(name) => Err(StepViolated(name)),
+          None => ok(v, st2)
+        })
       }),
       Err(err) => Err(err)
     }),
@@ -1302,7 +1311,7 @@ def error_code(e: EvalError) -> String =
     NameError(_) => "E401", TypeMismatch(_) => "E402", DivByZero => "E403", MissingKey(_) => "E404",
     IndexOutOfRange(_) => "E405", UnwrapNone => "E406", UnwrapErr(_) => "E407", NoArmMatched(_) => "E408",
     NoMatch(_) => "E409", BoundaryFailed(_, _) => "E410", RefinementFailed(_, _) => "E411",
-    InvariantViolated(_) => "E412", FieldError(_) => "E413", ArityError(_) => "E414",
+    InvariantViolated(_) => "E412", StepViolated(_) => "E422", FieldError(_) => "E413", ArityError(_) => "E414",
     ContextError(_) => "E415", UnassignedPrime(_) => "E416", FunctionValue => "E417", NoMethod(_) => "E418",
     Declarative(_) => "E419", Quantifier(_) => "E420", TooDeep(_) => "E421"
   }
@@ -1321,6 +1330,7 @@ def error_text(e: EvalError) -> String =
     BoundaryFailed(t, v) => "value " ++ show(v) ++ " is not a " ++ t,
     RefinementFailed(t, v) => "value " ++ show(v) ++ " violates the refinement of " ++ t,
     InvariantViolated(n) => "invariant " ++ n ++ " violated",
+    StepViolated(n) => "step property " ++ n ++ " violated",
     FieldError(n) => "bad field " ++ n,
     ArityError(n) => "wrong arguments for " ++ n,
     ContextError(n) => n ++ " cannot be used here",

@@ -28,9 +28,9 @@ record LexError
 const keywords: Set[String] = {
   "action", "check", "const", "def", "durable", "edition", "else", "ensures",
   "enum", "example", "exists", "false", "forall", "if", "in", "invariant",
-  "let", "match", "module", "otherwise", "owners", "query", "record", "repeat",
-  "state", "then", "theorem", "true", "type", "use", "verify", "volatile",
-  "when", "where"
+  "let", "match", "module", "otherwise", "owners", "property", "query", "record",
+  "repeat", "state", "step", "then", "theorem", "true", "type", "use", "verify",
+  "volatile", "when", "where"
 }
 
 const symbols3: Seq[String] = ["==>"]
