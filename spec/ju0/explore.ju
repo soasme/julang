@@ -4,8 +4,8 @@ module ju0.explore
   verify standard
 
 use ju0.lexer.{join_sep, lex}
-use ju0.syntax.{TypeRef, Variant, FieldDecl, NamedExpr, parse}
-use ju0.eval.{Program, Value, Entry, FieldValue, Args, TypeInfo, OpInfo, load, bind_params, run_op, coerce, build_record, set_from, map_put, type_home, show, error_message}
+use ju0.syntax.{TypeRef, Variant, FieldDecl, NamedExpr, Param, Expr, parse}
+use ju0.eval.{Program, Value, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all}
 
 const traces: Nat = 100
 
@@ -189,6 +189,42 @@ def shrink_on(p: Program, f: Found, i: Nat, shorter: Option[Found]) -> Found =
 
 def explore(p: Program) -> Traced = search(p, p.ops.keys.to_seq, 0, 1)
 
+record Tried
+  name: String
+  outcome: Outcome
+  witness: Seq[FieldValue]
+
+def foralls(e: Expr) -> Seq[Param] = match e { EQuant("forall", ps, b) => ps ++ foralls(b), _ => [] }
+
+def claim(e: Expr) -> Expr = match e { EQuant("forall", _, b) => claim(b), _ => e }
+
+def samples(ps: Seq[Param]) -> Nat = if ps.len == 0 then 1 else traces
+
+def sample(p: Program, n: String, ps: Seq[Param], b: Expr, k: Nat, s: Nat) -> Tried =
+  if k >= samples(ps) then Tried { name: n, outcome: Passed, witness: [] } else sample_on(p, n, ps, b, k, gen_all(p, ps.map(q => q.ty), depth, s, []))
+
+def sample_on(p: Program, n: String, ps: Seq[Param], b: Expr, k: Nat, xs: Draws) -> Tried =
+  let w = fields_of(ps.map(q => FieldDecl { name: q.name, ty: q.ty }), xs.values, 0, [])
+  if !xs.ok then sample(p, n, ps, b, k + 1, next_seed(xs.seed)) else judge(p, n, ps, b, k, xs.seed, w, eval(p, Pure, bind_all({}, w), {}, b))
+
+def judge(p: Program, n: String, ps: Seq[Param], b: Expr, k: Nat, s: Nat, w: Seq[FieldValue], r: Result[Out, EvalError]) -> Tried =
+  match r {
+    Ok(o) => (match o.value {
+      VBool(true) => sample(p, n, ps, b, k + 1, next_seed(s)),
+      VBool(false) => Tried { name: n, outcome: Failed("counterexample"), witness: w },
+      _ => Tried { name: n, outcome: Failed(error_message(TypeMismatch("theorem"))), witness: w }
+    }),
+    Err(x) => (if error_code(x) == "E419" || error_code(x) == "E420" then Tried { name: n, outcome: Skipped, witness: [] }
+      else Tried { name: n, outcome: Failed(error_message(x)), witness: w })
+  }
+
+def try_check(p: Program, c: Check) -> Tried =
+  match c { CTheorem(n, e) => sample(p, n, foralls(e), claim(e), 0, 1), CExample(n, _) => Tried { name: n, outcome: Skipped, witness: [] } }
+
+def is_theorem(c: Check) -> Bool = match c { CTheorem(_, _) => true, CExample(_, _) => false }
+
+def tried(p: Program) -> Seq[Tried] = p.checks.filter(c => is_theorem(c)).map(c => try_check(p, c))
+
 def explored(src: String) -> Traced = explore(load([parse(lex(src).unwrap()).unwrap()]).unwrap())
 
 const guarded_src: String = "module m\nstate volatile\n  n: Nat = 0\naction add(by: Nat) -> Nat\n  when n + by <= 10 =>\n    n' = n + by\n    n'\n  otherwise => n\ninvariant small: n <= 10\n"
@@ -212,6 +248,15 @@ example no_call_of_a_shrunk_trace_can_go
 
 example failing_calls_shrink_to_themselves
   check explored(dividing_src).found == Some(Found { calls: [Call { op: "div", args: [FieldValue { name: "by", value: VInt(0) }] }], error: "error[E403] division by zero" })
+
+const theorems_src: String = "module m\ndef twice(x: Nat) -> Nat = x + x\ndef sorted(xs: Seq[Int]) -> Seq[Int]\n  ensures result.len == xs.len\ntheorem doubles:\n  forall x: Nat: twice(x) >= x\ntheorem halves:\n  forall x: Nat, y: Nat: twice(x) / 2 == x + y\ntheorem keeps:\n  forall xs: Seq[Int]: sorted(xs).len == xs.len\ntheorem fails:\n  forall x: Nat: 1 / x >= 0\n"
+
+example theorems_are_sampled
+  check tried(load([parse(lex(theorems_src).unwrap()).unwrap()]).unwrap()).map(t => t.outcome) == [Passed, Failed("counterexample"), Skipped, Failed("error[E403] division by zero")]
+
+example a_counterexample_names_its_values
+  let t = tried(load([parse(lex(theorems_src).unwrap()).unwrap()]).unwrap())
+  check t[1].witness.len == 2 && t[1].witness[1].value != VInt(0) && t[3].witness == [FieldValue { name: "x", value: VInt(0) }]
 
 example the_seed_steps_deterministically
   check next_seed(1) == 7806831264735756412 && roll(1, 7) == 2

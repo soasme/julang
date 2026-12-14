@@ -66,7 +66,7 @@ record OpInfo
   lets: Seq[Stmt]
   arms: Seq[Arm]
 
-enum Check { CExample(String, Seq[Stmt]), CTheorem(String) }
+enum Check { CExample(String, Seq[Stmt]), CTheorem(String, Expr) }
 
 record Program
   types: Map[String, TypeInfo]
@@ -396,7 +396,7 @@ def add_item(p: Program, it: Item) -> Program =
     IExample(n, ss) => Program { ..p, checks: p.checks ++ [CExample(n, ss)] },
     IUse(_, _) => p,
     IDeclared(n, _, _, _) => Program { ..p, decls: p.decls.add(n) },
-    ITheorem(n, _) => Program { ..p, checks: p.checks ++ [CTheorem(n)] }
+    ITheorem(n, x) => Program { ..p, checks: p.checks ++ [CTheorem(n, x)] }
   }
 
 def add_items(p: Program, items: Seq[Item], i: Nat) -> Program =
@@ -1257,7 +1257,7 @@ def run_check(p: Program, c: Check) -> CheckResult =
       Ok(_) => CheckResult { name: n, outcome: Passed },
       Err(msg) => CheckResult { name: n, outcome: Failed(msg) }
     }),
-    CTheorem(n) => CheckResult { name: n, outcome: Skipped }
+    CTheorem(n, _) => CheckResult { name: n, outcome: Skipped }
   }
 
 def error_code(e: EvalError) -> String =

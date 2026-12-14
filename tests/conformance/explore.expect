@@ -1,4 +1,5 @@
 $ ju0 explore counter.ju
 exit 0
 --- stdout
+theorems: 0, failed: 0
 traces: 100, failed: 0

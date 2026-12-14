@@ -1,0 +1,9 @@
+$ ju0 explore numbers.ju
+exit 1
+--- stdout
+ok   doubles
+FAIL small: counterexample
+  x: 100, ys: []
+skip keeps_length
+theorems: 3, failed: 1
+traces: 0, failed: 0

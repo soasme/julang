@@ -9,7 +9,7 @@ The spec of ju0 is in [`spec/ju0/`](../spec/ju0). It is written in JuLang, and i
 | `lexer.ju` | Characters to tokens, including the layout tokens `TNewline`, `TIndent` and `TDedent`, and the comment ban |
 | `syntax.ju` | The syntax tree, the canonical token form of every tree (`emit`), well-formedness, and a parser with theorems that it inverts `emit` |
 | `eval.ju` | Values and their total order, loading and static checks, type boundaries and refinements, evaluation, action steps, built-in methods, examples, error messages |
-| `explore.ju` | Searching random traces of actions and queries for a failing call, and shrinking the trace |
+| `explore.ju` | Sampling theorems for a counterexample, and searching random traces of actions and queries for a failing call, then shrinking the trace |
 | `cli.ju` | What `check`, `run` and `explore` print for a list of source files, exact output formats, exit codes, and the end-to-end acceptance examples |
 | `main.ju` | The command line: `ju0 check`, `ju0 run` and `ju0 explore`, each on `<file>...`, reading the files, and usage errors |
 
@@ -29,11 +29,11 @@ The input language, called the ju0 subset here:
 ju0 also reads the parts of the precision layer it can't run, so a spec that uses them still loads:
 - a declarative `def` (an indented `ensures`) has no body to run, and calling it is error E419;
 - `forall` and `exists` parse anywhere a lambda can stand, and evaluating one is error E420;
-- a `theorem` needs a prover, so `ju0 check` lists it as `skip <name>`.
+- a `theorem` needs a prover, so `ju0 check` lists it as `skip <name>`, and `ju0 explore` tests it on drawn values.
 
 Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces, budgets, holes and generics. ju0 checks types only at boundaries (parameters, results, fields, state and constants), not statically.
 
-`ju0 check`, `ju0 run` and `ju0 explore` take one or more files. The first file's examples run, its actions serve the session, or its actions and queries are explored. The other files are modules it may use, found by the name in their `module` line, not by their path. An error names the file it is in.
+`ju0 check`, `ju0 run` and `ju0 explore` take one or more files. The first file's examples run, its actions serve the session, or its theorems, actions and queries are explored. The other files are modules it may use, found by the name in their `module` line, not by their path. An error names the file it is in.
 
 ```
 $ ju0 check tests/conformance/counter.ju
@@ -50,10 +50,18 @@ examples: 2, failed: 1
 $ ju0 explore tests/conformance/ledger.ju
 FAIL error[E412] invariant bounded violated
   post(e: Entry { who: "a", amount: 10 }, kind: Debit(100))
+theorems: 0, failed: 0
 traces: 14, failed: 1
+$ ju0 explore tests/conformance/numbers.ju
+ok   doubles
+FAIL small: counterexample
+  x: 100, ys: []
+skip keeps_length
+theorems: 3, failed: 1
+traces: 0, failed: 0
 ```
 
-`ju0 explore` finds spec bugs no example covers. It runs up to 100 traces of 10 random calls to the first module's actions and queries. Each argument is drawn from its parameter's type, from small pools of boundary values: `0`, `1`, `-1`, `10`, `100`, `""`, short collections, every variant of an enum. A draw outside a refinement or a record invariant is outside the type, so that call is skipped. A trace fails when a call breaks an invariant or ends in an error. ju0 then shrinks the trace, dropping calls while the same error remains, and prints it. The random numbers come from a 64-bit linear congruential generator with a fixed seed, all specified in `explore.ju`, so every entry finds the same trace.
+`ju0 explore` finds spec bugs no example covers. It tries each theorem of the first module on 100 draws for the `forall`s it starts with, and prints the first counterexample, or the first error. A theorem that needs a declarative def or another quantifier is skipped: ju0 can't evaluate it. Then it runs up to 100 traces of 10 random calls to the first module's actions and queries. Each argument is drawn from its parameter's type, from small pools of boundary values: `0`, `1`, `-1`, `10`, `100`, `""`, short collections, every variant of an enum. A draw outside a refinement or a record invariant is outside the type, so that call is skipped. A trace fails when a call breaks an invariant or ends in an error. ju0 then shrinks the trace, dropping calls while the same error remains, and prints it. The random numbers come from a 64-bit linear congruential generator with a fixed seed, all specified in `explore.ju`, so every entry finds the same trace.
 
 ## The cache
 
@@ -92,18 +100,19 @@ The acceptance tests are the examples:
 - `lexer.ju`: layout, brackets, symbols, primes, strings, and every lexical error;
 - `syntax.ju`: precedence, associativity, guards, blocks, headers, error positions and rendering;
 - `eval.ju`: integer division, unbounded integers, the total order of values, and error codes;
-- `cli.ju`: whole programs through `check` and `run`, with exact stdout, stderr and exit codes.
+- `explore.ju`: drawing arguments from types, finding a failing trace, and shrinking it;
+- `cli.ju`: whole programs through `check`, `run` and `explore`, with exact stdout, stderr and exit codes.
 
 **Stage 1: ju0 runs specs.** `ju0 check` runs the examples of any spec in the subset, and `ju0 run` drives its actions. JuLang can now describe small state machines, and every new spec in the subset is executable.
 
-**Stage 2: ju0 checks its own logic (done).** The ju0 spec is written in the subset, except `main.ju`, whose surface needs capabilities. `make self` has ju0 run the spec's own examples: the lexer's, the parser's, and the end-to-end examples of `cli.ju`, which lex, parse, load and run programs with the lexer, parser and evaluator written in JuLang. The parser in `syntax.ju` is constructive. Its declarative definition is now a theorem about it: `parse` inverts `emit`, and fails at the first token no well-formed module can continue with. Until a solver exists, testing links the two. The parser must pass every `syntax.ju` example, and must invert `emit` on a module that uses every form.
+**Stage 2: ju0 checks its own logic (done).** The ju0 spec is written in the subset, except `main.ju`, whose surface needs capabilities. `make self` has ju0 run the spec's own examples: the lexer's, the parser's, and the end-to-end examples of `cli.ju`, which lex, parse, load and run programs with the lexer, parser and evaluator written in JuLang. The parser in `syntax.ju` is constructive. Its declarative definition is now a theorem about it: `parse` inverts `emit`, and fails at the first token no well-formed module can continue with. Until a solver exists, testing links the two. The parser must pass every `syntax.ju` example, and must invert `emit` on a module that uses every form. `make self` also explores `syntax.ju`, which samples the theorems ju0 can evaluate, such as `emit_is_injective`.
 
 After that, ju1 is specified in JuLang, materialized by agents, and checked by ju0 running ju1's examples. From there the toolchain grows as the design describes.
 
 ## Decisions the spec makes
 
 These are deliberate choices. They're listed here because the spec can't carry prose.
-- **Effects are checked when a spec loads, not when it runs.** A `def`, a `const`, a state initializer, a refinement, a record invariant, an `ensures` or a theorem is pure. It may not use state, a query or an action. A query or a top-level invariant reads state, so it may not use an action. A breach is error E314, before any example runs, as a compiler refuses an undeclared effect. The kind of item is its effect declaration, so there is no separate `needs` list to keep in sync.
+- **Effects are checked when a spec loads, not when it runs.** A `def`, a `const`, a state initializer, a refinement, a record invariant, an `ensures` or a theorem is pure. It may not use state, a query or an action. A query or a top-level invariant reads state, so it may not use an action. Only action bodies, examples and session lines may call actions. A breach is error E314, before any example runs, as a compiler refuses an undeclared effect. The kind of item is its effect declaration, so there is no separate `needs` list to keep in sync.
 - **Examples are indented blocks**, like every other block. Braces join lines in the lexer, so a braced example couldn't separate its statements.
 - **`match` uses braces and commas** (`match s { A => 1, B => 2 }`), so a match works inside any expression, including lambdas and arguments.
 - **A zero-argument method can be called without parentheses** (`xs.len`, `m.keys`).
@@ -111,7 +120,6 @@ These are deliberate choices. They're listed here because the spec can't carry p
 - **Sets and maps are kept sorted** by a total order on values defined in `eval.ju`, so printing, iteration and `keys` are deterministic.
 - **Functions can't be stored or compared.** A lambda can be passed to a built-in method and applied, but putting one in a collection, a record, state, or `==` is error E417.
 - **Lambdas never step.** A lambda created in an example runs in read context, so an action can only run as a statement-level step of an example or a session line. A lambda sees state as it was when the lambda was created.
-- **Contexts are strict.** `def` bodies, refinements and record invariants are pure. Queries, action bodies and top-level invariants read state. Only examples and session lines may call actions.
 - **A session's output is a function of all its input.** An implementation may print each line's result as soon as it's computed, because timing isn't observable.
 - **Surfaces call `def`s directly.** ju0 is stateless, so its CLI surface maps commands to pure definitions.
 - **Modules are found by name, not by path.** `use geo.shapes.x` needs some given file to start with `module geo.shapes`. Where that file lives is the caller's business, so a spec reads the same wherever it is checked out.

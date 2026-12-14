@@ -3,10 +3,10 @@ module ju0.cli
   edition 2027
   verify standard
 
-use ju0.lexer.{Pos, LexError, LexErrorKind, lex, join, nat_text}
+use ju0.lexer.{Pos, LexError, LexErrorKind, lex, join, join_sep, nat_text}
 use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text}
 use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, load, eval, run_check, show, error_message, error_text}
-use ju0.explore.{Traced, explore, call_text}
+use ju0.explore.{Traced, Tried, explore, tried, call_text}
 
 record CliOutput
   exit_code: Nat
@@ -98,7 +98,7 @@ def result_line(r: CheckResult) -> String =
     Skipped => "skip " ++ r.name ++ "\n"
   }
 
-def is_example(c: Check) -> Bool = match c { CExample(_, _) => true, CTheorem(_) => false }
+def is_example(c: Check) -> Bool = match c { CExample(_, _) => true, CTheorem(_, _) => false }
 
 def is_failure(r: CheckResult) -> Bool = match r.outcome { Failed(_) => true, _ => false }
 
@@ -117,20 +117,27 @@ def check_sources(ss: Seq[Source]) -> CliOutput =
     Ok(p) => report(p)
   }
 
-def explore_report(t: Traced) -> CliOutput =
-  match t.found {
-    None => CliOutput { exit_code: 0, stdout: "traces: " ++ nat_text(t.traces) ++ ", failed: 0\n", stderr: "" },
-    Some(f) => CliOutput {
-      exit_code: 1,
-      stdout: "FAIL " ++ f.error ++ "\n" ++ join(f.calls.map(c => "  " ++ call_text(c) ++ "\n")) ++ "traces: " ++ nat_text(t.traces) ++ ", failed: 1\n",
-      stderr: ""
-    }
+def witness_line(t: Tried) -> String =
+  if t.witness.len == 0 then "" else "  " ++ join_sep(t.witness.map(a => a.name ++ ": " ++ show(a.value)), ", ") ++ "\n"
+
+def tried_lines(t: Tried) -> String = result_line(CheckResult { name: t.name, outcome: t.outcome }) ++ witness_line(t)
+
+def trace_lines(t: Traced) -> String =
+  match t.found { None => "", Some(f) => "FAIL " ++ f.error ++ "\n" ++ join(f.calls.map(c => "  " ++ call_text(c) ++ "\n")) }
+
+def explore_report(ts: Seq[Tried], t: Traced) -> CliOutput =
+  let failed = ts.filter(x => is_failure(CheckResult { name: x.name, outcome: x.outcome })).len
+  let broken = if t.found == None then 0 else 1
+  CliOutput {
+    exit_code: (if failed + broken == 0 then 0 else 1),
+    stdout: join(ts.map(x => tried_lines(x))) ++ trace_lines(t) ++ "theorems: " ++ nat_text(ts.len) ++ ", failed: " ++ nat_text(failed) ++ "\ntraces: " ++ nat_text(t.traces) ++ ", failed: " ++ nat_text(broken) ++ "\n",
+    stderr: ""
   }
 
 def explore_sources(ss: Seq[Source]) -> CliOutput =
   match load_sources(ss) {
     Err(msg) => CliOutput { exit_code: 2, stdout: "", stderr: msg },
-    Ok(p) => explore_report(explore(p))
+    Ok(p) => explore_report(tried(p), explore(p))
   }
 
 def split_from(cs: Seq[String], i: Nat, cur: String, acc: Seq[String]) -> Seq[String] =
@@ -270,12 +277,22 @@ const context_src: String = lines([
 ])
 
 example exploring_finds_no_failure
-  check explore_sources(one("counter.ju", counter_src)) == CliOutput { exit_code: 0, stdout: "traces: 100, failed: 0\n", stderr: "" }
+  check explore_sources(one("counter.ju", counter_src)) == CliOutput { exit_code: 0, stdout: "theorems: 0, failed: 0\ntraces: 100, failed: 0\n", stderr: "" }
+
+example exploring_samples_theorems
+  check explore_sources(one("m.ju", "module m\ndef twice(x: Nat) -> Nat = x + x\ntheorem doubles:\n  forall x: Nat: twice(x) >= x\ntheorem small:\n  forall x: Nat: twice(x) < 200\n")) == CliOutput {
+    exit_code: 1,
+    stdout: "ok   doubles\nFAIL small: counterexample\n  x: 100\ntheorems: 2, failed: 1\ntraces: 0, failed: 0\n",
+    stderr: ""
+  }
+
+example exploring_skips_what_cannot_run
+  check explore_sources(one("declared.ju", declared_src)).stdout == "skip sorted_keeps_length\ntheorems: 1, failed: 0\ntraces: 0, failed: 0\n"
 
 example exploring_reports_a_failing_trace
   check explore_sources(one("boom.ju", "module boom\nquery boom() -> Nat\n  otherwise => 1 / 0\n")) == CliOutput {
     exit_code: 1,
-    stdout: "FAIL error[E403] division by zero\n  boom()\ntraces: 1, failed: 1\n",
+    stdout: "FAIL error[E403] division by zero\n  boom()\ntheorems: 0, failed: 0\ntraces: 1, failed: 1\n",
     stderr: ""
   }
 

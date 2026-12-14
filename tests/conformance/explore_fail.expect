@@ -3,4 +3,5 @@ exit 1
 --- stdout
 FAIL error[E403] division by zero
   boom()
+theorems: 0, failed: 0
 traces: 1, failed: 1

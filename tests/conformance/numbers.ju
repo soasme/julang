@@ -1,0 +1,15 @@
+module numbers
+
+def twice(x: Nat) -> Nat = x + x
+
+def sorted(xs: Seq[Int]) -> Seq[Int]
+  ensures result.len == xs.len
+
+theorem doubles:
+  forall x: Nat: twice(x) >= x
+
+theorem small:
+  forall x: Nat, ys: Seq[Nat]: twice(x) < 200 || ys.len > 0
+
+theorem keeps_length:
+  forall xs: Seq[Int]: sorted(xs).len == xs.len
