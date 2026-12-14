@@ -43,7 +43,7 @@ ju0 also reads the parts of the precision layer it can't run, so a spec that use
 - `forall` and `exists` parse anywhere a lambda can stand, and evaluating one is error E420;
 - a `theorem` needs a prover, so `ju0 check` lists it as `skip <name>`, and `ju0 explore` tests it on drawn values.
 
-Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces, budgets and holes. When a spec loads, ju0 checks its names, effects, type names and assignments. It checks the types of values only at boundaries (parameters, results, fields, state and constants), not statically.
+Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces, budgets and holes. When a spec loads, ju0 checks its names, effects, type names and arities, and assignments. It checks the types of values only at boundaries (parameters, results, fields, state and constants), not statically.
 
 `ju0 check`, `ju0 run` and `ju0 explore` take one or more files. The first file's examples run, its actions serve the session, or its theorems, actions and queries are explored. The other files are modules it may use, found by the name in their `module` line, not by their path. An error names the file it is in.
 
@@ -111,8 +111,8 @@ A conformance case is part of the spec's acceptance tests, not of the entry. Der
 The acceptance tests are the examples:
 - `lexer.ju`: layout, brackets, symbols, primes, strings, and every lexical error;
 - `syntax.ju`: precedence, associativity, guards, blocks, headers, error positions and rendering;
-- `eval.ju`: integer division, unbounded integers, the total order of values, and error codes;
-- `explore.ju`: drawing arguments from types, finding a failing trace, and shrinking it;
+- `eval.ju`: integer division, unbounded integers, the total order of values, error codes, and the depth of calls;
+- `explore.ju`: drawing values from types, sampling theorems, finding a failing trace, and shrinking counterexamples and traces;
 - `cli.ju`: whole programs through `check`, `run` and `explore`, with exact stdout, stderr and exit codes.
 
 **Stage 1: ju0 runs specs.** `ju0 check` runs the examples of any spec in the subset, and `ju0 run` drives its actions. JuLang can now describe small state machines, and every new spec in the subset is executable.
