@@ -18,7 +18,7 @@ enum Expr {
   ELambda(Seq[String], Expr), EIf(Expr, Expr, Expr), EMatch(Expr, Seq[MatchArm]),
   ERecord(String, Option[Expr], Seq[FieldInit]),
   ESeq(Seq[Expr]), ESet(Seq[Expr]), EEmpty, EParen(Expr),
-  EQuant(String, Seq[Param], Expr)
+  EQuant(String, Seq[Param], Expr), EHole(String)
 }
 
 record Arg
@@ -161,7 +161,8 @@ def emit_expr(e: Expr) -> Seq[TokenKind] =
     ESet(xs) => braces(sep(xs.map(x => emit_expr(x)), ",")),
     EEmpty => [sym("{"), sym("}")],
     EParen(x) => parens(emit_expr(x)),
-    EQuant(q, ps, b) => [kw(q)] ++ sep(ps.map(p => [TIdent(p.name), sym(":")] ++ emit_type(p.ty)), ",") ++ [sym(":")] ++ emit_expr(b)
+    EQuant(q, ps, b) => [kw(q)] ++ sep(ps.map(p => [TIdent(p.name), sym(":")] ++ emit_type(p.ty)), ",") ++ [sym(":")] ++ emit_expr(b),
+    EHole(n) => [THole(n)]
   }
 
 def emit_stmt(s: Stmt) -> Seq[TokenKind] =
@@ -290,6 +291,7 @@ def wf_expr(e: Expr) -> Bool =
     ESet(xs) => xs.len >= 1 && xs.all(x => wf_expr(x)),
     EParen(x) => wf_expr(x),
     EQuant(q, ps, b) => (q == "forall" || q == "exists") && ps.len >= 1 && wf_params(ps) && wf_expr(b),
+    EHole(n) => lower(n),
     _ => true
   }
 
@@ -788,6 +790,7 @@ def p_primary(ts: Seq[Token], c: Cursor) -> Parsed[Expr] =
     TSym("{") => p_set(ts, after),
     TIdent(n) => (if upper(n) && peek_at(ts, c, 1) == sym("{") then p_record(ts, advance(c, 2), n)
       else Parsed { value: EVar(n), next: if var_name(n) then after else fail(c) }),
+    THole(n) => Parsed { value: EHole(n), next: if lower(n) then after else fail(c) },
     _ => Parsed { value: EEmpty, next: fail(c) }
   }
 
@@ -873,6 +876,7 @@ def token_text(k: TokenKind) -> String =
     TInt(n) => nat_text(n),
     TStr(s) => quote(s),
     TSym(s) => s,
+    THole(n) => "?" ++ n,
     TNewline => "newline",
     TIndent => "indent",
     TDedent => "dedent",
@@ -899,7 +903,7 @@ const int_type: TypeRef = TypeRef { name: "Int", args: [] }
 
 const bool_type: TypeRef = TypeRef { name: "Bool", args: [] }
 
-const every_form_src: String = "module m\n  owners ju_core\n  edition 2027\n  verify standard\ntype Small = Int where self < 10\nrecord R\n  a: Int\n  invariant pos: a > 0\nenum E { A, B(Int, Seq[Int]) }\nconst k: Bool = [1].all(x => x > 0) && {}.all((a, b) => a == b)\ndef f(r: R) -> Int =\n  let y = r.a\n  match B(y, [y]) { A => 0, B(z, _) => (if z > 0 then z else -z) }\nstate volatile\n  n: Nat = 0\naction inc(by: Nat) -> Nat\n  let m = n + by\n  when m < 10 =>\n    n' = m\n    m\n  otherwise => n\nquery get() -> Nat\n  otherwise => n\ninvariant small: n < 10\nexample e\n  check f(R { a: 1 }) == 1 && !(1 !in {1, 2}) ==> {}.len == 0\n  repeat 2\n    let s = R { ..R { a: 1 }, a: 2 }\nuse a.b.{x, Y}\nuse a.c\ndef g(x: Int) -> Int\n  ensures exists y: Int: y > x\nrecord Pair[T, U]\n  a: T\n  b: U\nenum Tree[T] { Leaf, Node(T, Seq[Tree[T]]) }\ndef swap[T, U](p: Pair[T, U]) -> Pair[U, T] = Pair { a: p.b, b: p.a }\ndef same[T](x: T) -> T\n  ensures result == x\ntheorem t:\n  forall z: Seq[Int], n: Nat: z.len >= 0\nstep property up:\n  n' >= n\n"
+const every_form_src: String = "module m\n  owners ju_core\n  edition 2027\n  verify standard\ntype Small = Int where self < 10\nrecord R\n  a: Int\n  invariant pos: a > 0\nenum E { A, B(Int, Seq[Int]) }\nconst k: Bool = [1].all(x => x > 0) && {}.all((a, b) => a == b)\ndef f(r: R) -> Int =\n  let y = r.a\n  match B(y, [y]) { A => 0, B(z, _) => (if z > 0 then z else -z) }\nstate volatile\n  n: Nat = 0\naction inc(by: Nat) -> Nat\n  let m = n + by\n  when m < 10 =>\n    n' = m\n    m\n  otherwise => n\nquery get() -> Nat\n  otherwise => n\ninvariant small: n < 10\nexample e\n  check f(R { a: 1 }) == 1 && !(1 !in {1, 2}) ==> {}.len == 0\n  repeat 2\n    let s = R { ..R { a: 1 }, a: 2 }\nuse a.b.{x, Y}\nuse a.c\ndef g(x: Int) -> Int\n  ensures exists y: Int: y > x\nrecord Pair[T, U]\n  a: T\n  b: U\nenum Tree[T] { Leaf, Node(T, Seq[Tree[T]]) }\ndef swap[T, U](p: Pair[T, U]) -> Pair[U, T] = Pair { a: p.b, b: p.a }\ndef same[T](x: T) -> T\n  ensures result == x\ntheorem t:\n  forall z: Seq[Int], n: Nat: z.len >= 0\nstep property up:\n  n' >= n\ndef later(x: Int) -> Int = ?decide\n"
 
 example parse_inverts_emit_on_every_form
   let ts = lex(every_form_src).unwrap()
@@ -958,6 +962,10 @@ example quantifiers_reach_right
 
 example uses_name_modules
   check items_of("module m\nuse a.b.{x, Y}\nuse a.c\n") == [IUse(["a", "b"], ["x", "Y"]), IUse(["a"], ["c"])]
+
+example holes_stand_for_expressions
+  check items_of("module m\ndef f(x: Int) -> Int = ?later\n") == [IDef("f", [], [Param { name: "x", ty: int_type }], int_type, Inline(EHole("later")))]
+  check parse(lex("module m\ndef f(x: Int) -> Int = ?Later\n").unwrap()) == Err(SyntaxError { pos: Pos { line: 2, column: 24 }, found: THole("Later") })
 
 example step_properties_relate_states
   check items_of("module m\nstep property up:\n  n' >= n\n") == [IStep(NamedExpr { name: "up", expr: EBinary(">=", EVar("n'"), EVar("n")) })]

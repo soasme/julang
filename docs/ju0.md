@@ -25,6 +25,7 @@ The input language, called the ju0 subset here:
 - top-level `invariant`, checked after every action step;
 - `step property`, also checked after every action step, which relates the state before it to the state after: `x` is a state variable's value before the step and `x'` its value after, and a query reads the state before. A violation is error E422;
 - `example` blocks with `let`, `check` and `repeat`;
+- holes: `?name` stands for an expression not decided yet. `ju0 check` lists each hole and the item it is in. Reaching one is error E423, which shows the values in scope, such as `hole ?full reached with by = 3, n = 0`. Exploring shrinks a trace to the shortest way to reach it, and skips a theorem that needs it;
 - `use a.b.{x, Y}` and `use a.b.x`, which bring types, consts and defs of another module into scope; using an enum brings its constructors;
 - expressions: integers, strings, booleans, names, calls with positional or named arguments, fields, indexing, unary and binary operators, lambdas, `if … then … else`, `match … { … }`, record literals with `..base` updates, sequence and set literals, and `{}`.
 
@@ -44,7 +45,7 @@ ju0 also reads the parts of the precision layer it can't run, so a spec that use
 - `forall` and `exists` parse anywhere a lambda can stand, and evaluating one is error E420;
 - a `theorem` needs a prover, so `ju0 check` lists it as `skip <name>`, and `ju0 explore` tests it on drawn values.
 
-Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces, budgets and holes. When a spec loads, ju0 checks its names, effects, type names and arities, and assignments. It checks the types of values only at boundaries (parameters, results, fields, state and constants), not statically.
+Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces and budgets. When a spec loads, ju0 checks its names, effects, type names and arities, and assignments. It checks the types of values only at boundaries (parameters, results, fields, state and constants), not statically.
 
 `ju0 check`, `ju0 run` and `ju0 explore` take one or more files. The first file's examples run, its actions serve the session, or its theorems, actions and queries are explored. The other files are modules it may use, found by the name in their `module` line, not by their path. An error names the file it is in.
 

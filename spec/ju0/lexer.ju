@@ -8,7 +8,7 @@ record Pos
   column: Nat
 
 enum TokenKind {
-  TIdent(String), TKw(String), TInt(Nat), TStr(String), TSym(String),
+  TIdent(String), TKw(String), TInt(Nat), TStr(String), TSym(String), THole(String),
   TNewline, TIndent, TDedent, TEnd
 }
 
@@ -167,6 +167,7 @@ def next_token(cs: Seq[String], s: Lx) -> Result[LexStep, LexError] =
   else if c == "\"" then string_token(cs, s)
   else if is_digit(c) then int_token(cs, s)
   else if is_alpha(c) then word_token(cs, s)
+  else if c == "?" && s.i + 1 < cs.len && is_alpha(cs[s.i + 1]) then hole_token(cs, s)
   else symbol_token(cs, s))
 
 def newline(s: Lx) -> Result[LexStep, LexError] =
@@ -190,6 +191,10 @@ def word_token(cs: Seq[String], s: Lx) -> Result[LexStep, LexError] =
   let e2 = (if e < cs.len && cs[e] == "'" then e + 1 else e)
   let w = join(cs.slice(s.i, e2))
   Ok(More(emit_tok(s, (if w in keywords then TKw(w) else TIdent(w)), e2 - s.i)))
+
+def hole_token(cs: Seq[String], s: Lx) -> Result[LexStep, LexError] =
+  let e = scan_word(cs, s.i + 1)
+  Ok(More(emit_tok(s, THole(join(cs.slice(s.i + 1, e))), e - s.i)))
 
 def scan_string(cs: Seq[String], i: Nat, acc: String) -> Result[StrScan, StrFail] =
   (if i >= cs.len || cs[i] == "\n" then Err(StrFail { kind: UnterminatedString, at: i })
@@ -225,6 +230,10 @@ def symbol_token(cs: Seq[String], s: Lx) -> Result[LexStep, LexError] =
 def close_bracket(s: Lx, c: String) -> Result[LexStep, LexError] =
   (if s.brackets.len == 0 || matching(top_bracket(s.brackets)) != c then fail(UnbalancedClose, here(s))
   else Ok(More(Lx { ..emit_tok(s, TSym(c), 1), brackets: s.brackets.slice(0, s.brackets.len - 1) })))
+
+example holes_are_named
+  check kinds(lex("?a + ?b1").unwrap()) == [THole("a"), TSym("+"), THole("b1"), TNewline, TEnd]
+  check lex("? a") == Err(LexError { kind: BadCharacter, pos: Pos { line: 1, column: 1 } })
 
 example layout_becomes_tokens
   check kinds(lex("a\n  b\nc").unwrap()) == [TIdent("a"), TNewline, TIndent, TIdent("b"), TNewline, TDedent, TIdent("c"), TNewline, TEnd]

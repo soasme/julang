@@ -1,0 +1,6 @@
+$ ju0 check holes.ju
+exit 1
+--- stdout
+hole ?full in action add
+FAIL adds: error[E423] hole ?full reached with by = 3, n = 0
+examples: 1, failed: 1

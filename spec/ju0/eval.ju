@@ -4,7 +4,7 @@ module ju0.eval
   verify standard
 
 use ju0.lexer.{TokenKind, join, join_sep, int_text, nat_text, quote, lex}
-use ju0.syntax.{TypeRef, Pattern, Expr, Arg, FieldInit, MatchArm, Stmt, Body, Arm, Param, FieldDecl, NamedExpr, Variant, StateVar, OpKind, Item, Module, Line, emit, emit_expr, render_tokens, strip_prime, parse, parse_line}
+use ju0.syntax.{TypeRef, Pattern, Expr, Arg, FieldInit, MatchArm, Stmt, Body, Arm, Param, FieldDecl, NamedExpr, Variant, StateVar, OpKind, Item, Module, Line, emit, emit_item, emit_expr, render_tokens, strip_prime, parse, parse_line}
 
 enum Value {
   VBool(Bool), VInt(Int), VStr(String),
@@ -36,7 +36,8 @@ enum EvalError {
   UnwrapNone, UnwrapErr(Value), NoArmMatched(String), NoMatch(Value),
   BoundaryFailed(String, Value), RefinementFailed(String, Value), InvariantViolated(String), StepViolated(String),
   FieldError(String), ArityError(String), ContextError(String), UnassignedPrime(String),
-  FunctionValue, NoMethod(String), Declarative(String), Quantifier(String), TooDeep(String)
+  FunctionValue, NoMethod(String), Declarative(String), Quantifier(String), TooDeep(String),
+  HoleReached(String, Seq[FieldValue])
 }
 
 enum StaticError {
@@ -84,6 +85,7 @@ record Program
   deps: Map[String, Program]
   depth: Nat
   literals: Seq[Value]
+  holes: Seq[Hole]
 
 record Out
   value: Value
@@ -423,7 +425,28 @@ def add_items(p: Program, items: Seq[Item], i: Nat) -> Program =
   if i >= items.len then p else add_items(add_item(p, items[i]), items, i + 1)
 
 def skeleton(m: Module) -> Program =
-  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], steps: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {}, depth: 0, literals: distinct(flat(emit(m).map(k => literal(k))), 0, []) }, m.items, 0)
+  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], steps: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {}, depth: 0, literals: distinct(flat(emit(m).map(k => literal(k))), 0, []), holes: flat(m.items.map(i => holes_in(i))) }, m.items, 0)
+
+record Hole
+  name: String
+  item: String
+
+def holes_in(i: Item) -> Seq[Hole] = flat(emit_item(i).map(k => match k { THole(n) => [Hole { name: n, item: item_label(i) }], _ => [] }))
+
+def item_label(i: Item) -> String =
+  match i {
+    ITypeAlias(n, _, _) => "type " ++ n,
+    IRecord(n, _, _, _) => "record " ++ n,
+    IConst(n, _, _) => "const " ++ n,
+    IDef(n, _, _, _, _) => "def " ++ n,
+    IOp(k, n, _, _, _, _) => (if k == ActionOp then "action " else "query ") ++ n,
+    IInvariant(v) => "invariant " ++ v.name,
+    IStep(v) => "step property " ++ v.name,
+    IExample(n, _) => "example " ++ n,
+    IDeclared(n, _, _, _, _) => "def " ++ n,
+    ITheorem(n, _) => "theorem " ++ n,
+    _ => "state"
+  }
 
 def literal(k: TokenKind) -> Seq[Value] = match k { TInt(n) => [VInt(n)], TStr(s) => [VStr(s)], _ => [] }
 
@@ -655,6 +678,10 @@ def refine_check(p: Program, n: String, refine: Option[Expr], v: Value) -> Resul
     })
   }
 
+def scope(cx: Ctx, env: Map[String, Value], st: Map[String, Value]) -> Seq[FieldValue] =
+  let seen = (if cx == Pure then [] else st.keys.to_seq.filter(k => !env.keys.contains(k)).map(k => FieldValue { name: k, value: st.get(k).unwrap() }))
+  env.keys.to_seq.map(k => FieldValue { name: k, value: env.get(k).unwrap() }) ++ seen
+
 def eval(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], e: Expr) -> Result[Out, EvalError] =
   match e {
     EInt(n) => ok(VInt(n), st),
@@ -662,6 +689,7 @@ def eval(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value], e
     EBool(b) => ok(VBool(b), st),
     EEmpty => ok(VMap([]), st),
     EVar(n) => lookup(p, cx, env, st, n),
+    EHole(n) => Err(HoleReached(n, scope(cx, env, st))),
     EParen(x) => eval(p, cx, env, st, x),
     EUnary(op, x) => (match eval(p, cx, env, st, x) {
       Ok(o) => with_state(unary(op, o.value), o.st),
@@ -1319,7 +1347,8 @@ def error_code(e: EvalError) -> String =
     NoMatch(_) => "E409", BoundaryFailed(_, _) => "E410", RefinementFailed(_, _) => "E411",
     InvariantViolated(_) => "E412", StepViolated(_) => "E422", FieldError(_) => "E413", ArityError(_) => "E414",
     ContextError(_) => "E415", UnassignedPrime(_) => "E416", FunctionValue => "E417", NoMethod(_) => "E418",
-    Declarative(_) => "E419", Quantifier(_) => "E420", TooDeep(_) => "E421"
+    Declarative(_) => "E419", Quantifier(_) => "E420", TooDeep(_) => "E421",
+    HoleReached(_, _) => "E423"
   }
 
 def error_text(e: EvalError) -> String =
@@ -1345,7 +1374,8 @@ def error_text(e: EvalError) -> String =
     NoMethod(m) => "no method " ++ m,
     Declarative(n) => n ++ " is declarative; ju0 cannot run it",
     Quantifier(q) => "ju0 cannot evaluate " ++ q,
-    TooDeep(n) => "calls to " ++ n ++ " nest deeper than " ++ nat_text(max_depth)
+    TooDeep(n) => "calls to " ++ n ++ " nest deeper than " ++ nat_text(max_depth),
+    HoleReached(n, vs) => "hole ?" ++ n ++ " reached" ++ (if vs.len == 0 then "" else " with " ++ join_sep(vs.map(v => v.name ++ " = " ++ show(v.value)), ", "))
   }
 
 def error_message(e: EvalError) -> String = "error[" ++ error_code(e) ++ "] " ++ error_text(e)

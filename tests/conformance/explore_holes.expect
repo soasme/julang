@@ -1,0 +1,7 @@
+$ ju0 explore holes.ju
+exit 1
+--- stdout
+FAIL error[E423] hole ?full reached
+  add(by: 0)
+theorems: 0, failed: 0
+traces: 1, failed: 1

@@ -108,7 +108,7 @@ def report(p: Program) -> CliOutput =
   let failed = rs.filter(r => is_failure(r)).len
   CliOutput {
     exit_code: (if failed == 0 then 0 else 1),
-    stdout: join(rs.map(r => result_line(r))) ++ "examples: " ++ nat_text(p.checks.filter(c => is_example(c)).len) ++ ", failed: " ++ nat_text(failed) ++ "\n",
+    stdout: join(p.holes.map(h => "hole ?" ++ h.name ++ " in " ++ h.item ++ "\n")) ++ join(rs.map(r => result_line(r))) ++ "examples: " ++ nat_text(p.checks.filter(c => is_example(c)).len) ++ ", failed: " ++ nat_text(failed) ++ "\n",
     stderr: ""
   }
 
@@ -330,6 +330,20 @@ example queries_cannot_step
   }
 
 const rising_src: String = "module m\nstate volatile\n  n: Nat = 0\naction set(to: Nat) -> Nat\n  otherwise =>\n    n' = to\n    to\nstep property only_up:\n  n' >= n\n"
+
+const holed_src: String = "module m\nstate volatile\n  n: Nat = 0\naction add(by: Nat) -> Nat\n  when ?full => n\n  otherwise =>\n    n' = n + by\n    n'\n"
+
+example holes_show_where_they_are_reached
+  check check_sources(one("m.ju", holed_src ++ "example adds\n  check add(by: 3) == 3\n")) == CliOutput {
+    exit_code: 1,
+    stdout: "hole ?full in action add\nFAIL adds: error[E423] hole ?full reached with by = 3, n = 0\nexamples: 1, failed: 1\n",
+    stderr: ""
+  }
+  check explore_sources(one("m.ju", holed_src)) == CliOutput {
+    exit_code: 1,
+    stdout: "FAIL error[E423] hole ?full reached\n  add(by: 0)\ntheorems: 0, failed: 0\ntraces: 1, failed: 1\n",
+    stderr: ""
+  }
 
 example step_properties_check_each_step
   check check_sources(one("m.ju", rising_src ++ "example rises\n  check set(to: 2) == 2\n  check set(to: 1) == 1\n")) == CliOutput {

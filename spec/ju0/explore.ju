@@ -148,12 +148,14 @@ def call_text(c: Call) -> String = c.op ++ "(" ++ join_sep(c.args.map(a => a.nam
 
 def op_of(p: Program, n: String) -> OpInfo = p.ops.get(n).unwrap()
 
+def unscoped(x: EvalError) -> EvalError = match x { HoleReached(n, _) => HoleReached(n, []), _ => x }
+
 def run_call(p: Program, c: Call, st: Map[String, Value]) -> Result[Map[String, Value], String] =
   match bind_params(p, c.op, op_of(p, c.op).params, Args { values: c.args.map(a => a.value), names: [], named: false, st }) {
     Err(_) => Ok(st),
     Ok(env) => (match run_op(p, c.op, op_of(p, c.op), env, st) {
       Ok(o) => Ok(o.st),
-      Err(x) => Err(error_message(x))
+      Err(x) => Err(error_message(unscoped(x)))
     })
   }
 
@@ -250,7 +252,7 @@ def verdict(p: Program, n: String, b: Expr, w: Seq[FieldValue]) -> Tried =
       VBool(false) => Tried { name: n, outcome: Failed("counterexample"), witness: w },
       _ => Tried { name: n, outcome: Failed(error_message(TypeMismatch("theorem"))), witness: w }
     }),
-    Err(x) => (if error_code(x) == "E419" || error_code(x) == "E420" then Tried { name: n, outcome: Skipped, witness: [] }
+    Err(x) => (if ["E419", "E420", "E423"].contains(error_code(x)) then Tried { name: n, outcome: Skipped, witness: [] }
       else Tried { name: n, outcome: Failed(error_message(x)), witness: w })
   }
 

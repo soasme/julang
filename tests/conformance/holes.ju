@@ -1,0 +1,10 @@
+module m
+state volatile
+  n: Nat = 0
+action add(by: Nat) -> Nat
+  when ?full => n
+  otherwise =>
+    n' = n + by
+    n'
+example adds
+  check add(by: 3) == 3
