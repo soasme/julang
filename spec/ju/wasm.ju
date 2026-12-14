@@ -5,9 +5,7 @@ module ju.wasm
 
 use std.text.join
 use std.seq.{flat, distinct, upto}
-use ju.ir.{Op, Fn, Unit, globals, buffers, buffer_size, lower}
-use ju.compile.loaded
-use ju0.cli.Source
+use ju.ir.{Op, Fn, Unit, globals, buffers, buffer_size}
 
 record Layout
   texts: Seq[String]
@@ -120,9 +118,6 @@ def module_bytes(u: Unit) -> Seq[Nat] =
     section(11, vec(l.texts.map(t => [0, 65] ++ signed(l.offsets.get(t).unwrap()) ++ [11] ++ unsigned(t.len) ++ bytes_of(t)))))
 
 def hex(bs: Seq[Nat]) -> String = join(bs.map(b => hex_digits[b / 16] ++ hex_digits[b % 16]))
-
-def compile_wasm(src: Source) -> Result[String, String] =
-  match loaded(src) { Err(msg) => Err(msg), Ok(l) => Ok(hex(module_bytes(lower(l.parsed, l.program)))) }
 
 example numbers_encode_as_leb128
   check unsigned(0) == [0] && unsigned(127) == [127] && unsigned(128) == [128, 1] && unsigned(624485) == [229, 142, 38]

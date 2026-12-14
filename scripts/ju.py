@@ -18,10 +18,10 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SPECS = ([ROOT / f"spec/ju/{n}.ju" for n in ["build", "elf", "image", "arm64", "x86", "machine", "wasm", "ir", "compile"]]
+SPECS = ([ROOT / f"spec/ju/{n}.ju" for n in ["build", "macho", "elf", "image", "arm64", "x86", "machine", "wasm", "ir", "front"]]
          + [ROOT / f"spec/ju0/{n}.ju" for n in ["lexer", "syntax", "eval", "explore", "cli"]]
          + [ROOT / f"std/{n}.ju" for n in ["text", "seq"]])
-TARGETS = ["aarch64-apple-darwin", "wasm32-wasi", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+TARGETS = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu", "wasm32-wasi"]
 WASI = ["node", "--no-warnings", "--stack-size=7000", str(ROOT / "scripts/wasi.mjs")]
 
 
@@ -42,16 +42,13 @@ def compiled(ju0, path, text, target="aarch64-apple-darwin"):
 
 
 def write(made, out, target):
-    """Turn what the spec made into the program `out`, and give the command that runs it."""
+    """Write the file the spec made as the program `out`, and give the command that runs it."""
+    pathlib.Path(out).write_bytes(bytes.fromhex(made))
     if target == "wasm32-wasi":
-        pathlib.Path(out).write_bytes(bytes.fromhex(made))
         return [*WASI, out]
-    if target != "aarch64-apple-darwin":
-        pathlib.Path(out).write_bytes(bytes.fromhex(made))
-        pathlib.Path(out).chmod(0o755)
-        return [out]
-    pathlib.Path(out + ".s").write_text(made)
-    subprocess.run(["cc", out + ".s", "-o", out], check=True)
+    pathlib.Path(out).chmod(0o755)
+    if target.endswith("-apple-darwin"):
+        subprocess.run(["codesign", "-s", "-", out], check=True, capture_output=True)
     return [out]
 
 

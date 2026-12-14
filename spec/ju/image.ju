@@ -30,31 +30,32 @@ def total(xs: Seq[Nat]) -> Nat =
   else if xs.len == 1 then xs[0]
   else total(xs.slice(0, xs.len / 2)) + total(xs.slice(xs.len / 2, xs.len)))
 
-def places(u: Unit, fns: Map[String, Nat], ts: Seq[String], data: Nat) -> Places =
-  let global_at = round_up(ends(ts, 0, data), 8)
+def places(os: String, u: Unit, fns: Map[String, Nat], ts: Seq[String], text_at: Nat) -> Places =
+  let global_at = round_up(ends(ts, 0, text_at), page)
   let buffer_at = global_at + 8 * globals.len
   let stack_at = round_up(buffer_at + total(buffers.map(b => buffer_size(b))), 16)
   Places {
     fns,
     arity: arities(u.fns, 0, {}),
-    texts: placed(ts, 0, data, {}),
+    texts: placed(ts, 0, text_at, {}),
     globals: slots(globals, 0, global_at, {}),
     buffers: boxed(buffers, 0, buffer_at, {}),
-    stack: stack_at + stack_size
+    stack: stack_at + stack_size,
+    os
   }
 
-def image(arch: String, u: Unit, at: Nat) -> Image =
+def image(arch: String, os: String, u: Unit, at: Nat) -> Image =
   let names = u.fns.map(f => f.name)
   let ts = distinct(flat(u.fns.map(f => texts_in(f.body))), 0, [])
-  let rough = places(u, offsets(names.map(n => 0), names, 0, 0, {}), ts, 0)
+  let rough = places(os, u, offsets(names.map(n => 0), names, 0, 0, {}), ts, 0)
   let start = start_code(arch, rough, 0, u.entry).len
   let sizes = u.fns.map(f => fn_code(arch, rough, 0, f).len)
   let fns = offsets(sizes, names, 0, at + start, {})
   let code_end = at + start + total(sizes)
-  let data = round_up(code_end, page) + code_end % page
-  let x = places(u, fns, ts, data)
+  let x = places(os, u, fns, ts, code_end)
   let code = start_code(arch, x, at, u.entry) ++ flat(u.fns.map(f => fn_code(arch, x, fns.get(f.name).unwrap(), f)))
-  Image { code, data: flat(ts.map(t => bytes_of(t))), data_at: data, memory: x.stack - data }
+  let memory_at = x.globals.get(globals[0]).unwrap()
+  Image { bytes: code ++ flat(ts.map(t => bytes_of(t))), memory_at, memory: x.stack - memory_at }
 
 example sizes_add_up
   check total([]) == 0 && total([1, 2, 3]) == 6

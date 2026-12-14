@@ -12,11 +12,11 @@ record Places
   globals: Map[String, Nat]
   buffers: Map[String, Nat]
   stack: Nat
+  os: String
 
 record Image
-  code: Seq[Nat]
-  data: Seq[Nat]
-  data_at: Nat
+  bytes: Seq[Nat]
+  memory_at: Nat
   memory: Nat
 
 const page: Nat = 65536

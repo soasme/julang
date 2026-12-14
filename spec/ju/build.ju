@@ -3,24 +3,27 @@ module ju.build
   edition 2027
   verify standard
 
-use ju.compile.compile
-use ju.wasm.{compile_wasm, hex}
-use ju.ir.lower
+use ju.front.loaded
+use ju.ir.{Unit, lower}
+use ju.wasm.{module_bytes, hex}
 use ju.elf.elf
-use ju.compile.loaded
+use ju.macho.macho
 use ju0.cli.Source
 
-const targets: Seq[String] = ["aarch64-apple-darwin", "wasm32-wasi", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+const targets: Seq[String] = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu", "wasm32-wasi"]
 
-def compile_linux(arch: String, src: Source) -> Result[String, String] =
-  match loaded(src) { Err(msg) => Err(msg), Ok(l) => Ok(hex(elf(arch, lower(l.parsed, l.program)))) }
+def file_of(target: String, u: Unit) -> Seq[Nat] =
+  match target {
+    "aarch64-apple-darwin" => macho("aarch64", u),
+    "x86_64-apple-darwin" => macho("x86_64", u),
+    "aarch64-unknown-linux-gnu" => elf("aarch64", u),
+    "x86_64-unknown-linux-gnu" => elf("x86_64", u),
+    _ => module_bytes(u)
+  }
 
 def build(target: String, src: Source) -> Result[String, String] =
-  (if target == "wasm32-wasi" then compile_wasm(src)
-  else if target == "aarch64-apple-darwin" then compile(src)
-  else if target == "x86_64-unknown-linux-gnu" then compile_linux("x86_64", src)
-  else if target == "aarch64-unknown-linux-gnu" then compile_linux("aarch64", src)
-  else Err("error[E901] ju has no target " ++ target ++ "\n"))
+  (if !targets.contains(target) then Err("error[E901] ju has no target " ++ target ++ "\n")
+  else match loaded(src) { Err(msg) => Err(msg), Ok(l) => Ok(hex(file_of(target, lower(l.parsed, l.program)))) })
 
 example targets_are_named
   check build("riscv64-linux", Source { path: "m.ju", text: "module m\n" }) == Err("error[E901] ju has no target riscv64-linux\n")

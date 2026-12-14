@@ -32,9 +32,11 @@ def mov(r: Nat, n: Int) -> Seq[Nat] =
   let u = bits(n, 64)
   w("D2800000", (u % 65536) * 32 + r) ++ flat(upto(1, 4).map(k => w("F2800000", k * 2097152 + (u / power2(16 * k)) % 65536 * 32 + r)))
 
-const svc: Seq[Nat] = w("D4000001", 0)
+def system(os: String, call: String) -> Seq[Nat] =
+  (if os == "macos" then mov(16, (if call == "write" then 4 else 1)) ++ w("D4001001", 0)
+  else mov(8, (if call == "write" then 64 else 93)) ++ w("D4000001", 0))
 
-def prim(p: String) -> Seq[Nat] =
+def prim(p: String, os: String) -> Seq[Nat] =
   match p {
     "add" => binop("8B000000"), "sub" => binop("CB000000"), "mul" => binop("9B007C00"),
     "and" => binop("8A000000"), "or" => binop("AA000000"), "xor" => binop("CA000000"),
@@ -45,7 +47,7 @@ def prim(p: String) -> Seq[Nat] =
     "drop" => w("9100237B", 0),
     "load8" => pop(0) ++ w("39400000", 0) ++ push(0),
     "store8" => pop(1) ++ pop(0) ++ w("39000001", 0),
-    "write" => pop(2) ++ pop(1) ++ mov(0, 1) ++ mov(8, 64) ++ svc,
+    "write" => pop(2) ++ pop(1) ++ mov(0, 1) ++ system(os, "write"),
     "add_ovf" => flagged("AB000000", 6),
     "sub_ovf" => flagged("EB000000", 6),
     _ => pop(1) ++ pop(0) ++ w("9B007C00", rd(2, 0, 1)) ++ w("9B407C00", rd(3, 0, 1)) ++ w("EB80FC00", rd(31, 3, 2)) ++ cset(1) ++ push(0)
@@ -66,7 +68,7 @@ def op_bytes(x: Places, f: Fn, at: Nat, o: Op) -> Seq[Nat] =
     Store(g) => pop(0) ++ address(9, x.globals.get(g).unwrap(), at + 4) ++ w("F9000120", 0),
     Bytes(t) => address(0, x.texts.get(t).unwrap(), at) ++ push(0),
     Buffer(b) => address(0, x.buffers.get(b).unwrap(), at) ++ push(0),
-    Prim(p) => prim(p),
+    Prim(p) => prim(p, x.os),
     Call(g) => w("94000000", bits((x.fns.get(g).unwrap() - at) / 4, 26)) ++ push(0),
     Return => pop(0) ++ epilogue(f.locals),
     If(_, a, b) => branch(x, f, at, a, b)
@@ -87,7 +89,7 @@ def arm64_fn(x: Places, at: Nat, f: Fn) -> Seq[Nat] =
   entry ++ ops_bytes(x, f, at + entry.len, f.body, 0, []) ++ pop(0) ++ epilogue(f.locals)
 
 def arm64_start(x: Places, at: Nat, entry: String) -> Seq[Nat] =
-  address(27, x.stack, at) ++ w("94000000", bits((x.fns.get(entry).unwrap() - at - 8) / 4, 26)) ++ mov(8, 93) ++ svc
+  address(27, x.stack, at) ++ w("94000000", bits((x.fns.get(entry).unwrap() - at - 8) / 4, 26)) ++ system(x.os, "exit")
 
 example instructions_encode
   check push(0) == le(4162817888, 4) && pop(1) == le(4164978529, 4)

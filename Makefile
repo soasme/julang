@@ -35,23 +35,18 @@ conformance: build
 	$(PYTHON) scripts/conformance.py $(JU0) tests/conformance
 
 # the compiler: each of its modules' examples, each module checked with those it uses, then each
-# case it compiles, run as the target runs it: natively on arm64 macOS and on Linux, and as
-# WebAssembly wherever node is
-JU_MODULES = build elf image arm64 x86 machine wasm ir compile
+# case it compiles, run as the target runs it: natively for the host's target, and as WebAssembly
+# wherever node is
+HOST = $(shell uname -sm | tr ' ' :)
+HOST_TARGET = $(patsubst $(HOST)=%,%,$(filter $(HOST)=%,Darwin:arm64=aarch64-apple-darwin Darwin:x86_64=x86_64-apple-darwin Linux:aarch64=aarch64-unknown-linux-gnu Linux:x86_64=x86_64-unknown-linux-gnu))
+JU_MODULES = build macho elf image arm64 x86 machine wasm ir front
 JU = $(JU_MODULES:%=spec/ju/%.ju) $(SPEC)/lexer.ju $(SPEC)/syntax.ju $(SPEC)/eval.ju $(SPEC)/explore.ju $(SPEC)/cli.ju $(LIB)
 ju: build
 	for i in $$(seq $(words $(JU_MODULES))); do $(JU0) check $$(echo $(JU) | cut -d' ' -f$$i-) || exit 1; done
-ifeq ($(shell uname -sm),Darwin arm64)
-	$(PYTHON) scripts/ju_conformance.py $(abspath $(JU0)) tests/conformance aarch64-apple-darwin
+ifneq ($(HOST_TARGET),)
+	$(PYTHON) scripts/ju_conformance.py $(abspath $(JU0)) tests/conformance $(HOST_TARGET)
 else
-	@echo "ju conformance on aarch64-apple-darwin: skipped on this host"
-endif
-ifeq ($(shell uname -sm),Linux x86_64)
-	$(PYTHON) scripts/ju_conformance.py $(abspath $(JU0)) tests/conformance x86_64-unknown-linux-gnu
-else ifeq ($(shell uname -sm),Linux aarch64)
-	$(PYTHON) scripts/ju_conformance.py $(abspath $(JU0)) tests/conformance aarch64-unknown-linux-gnu
-else
-	@echo "ju conformance on Linux: skipped on this host"
+	@echo "ju conformance: no native target for this host"
 endif
 ifneq ($(shell node --version 2>/dev/null),)
 	$(PYTHON) scripts/ju_conformance.py $(abspath $(JU0)) tests/conformance wasm32-wasi

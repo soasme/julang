@@ -88,7 +88,7 @@ Every binary passed the conformance cases, the spec's own examples and the diffe
 - `make check` also runs a differential test: on generated programs, the entry must print what its spec, run by the entry, says it prints.
 - A release publishes the entry's source, and binaries for Linux, macOS and Windows on x86-64 and Arm64.
 
-[ju](docs/ju.md) is the compiler, and it is just starting. Its spec, in [`spec/ju/`](spec/ju), is written in JuLang and turns a module into native arm64 code for macOS. For now ju0 runs it: `scripts/ju.py build` compiles a file, and the program it makes prints what `ju0 check` prints. ju compiles defs, consts and examples over `Int`, `Nat` and `Bool` so far, and says so for anything else.
+[ju](docs/ju.md) is the compiler, and it is just starting. Its spec, in [`spec/ju/`](spec/ju), is written in JuLang and turns a module into an executable for macOS or Linux, on arm64 or x86-64, or into a WebAssembly module. It writes each file itself, with no assembler, linker or C library. For now ju0 runs it: `scripts/ju.py build` compiles a file, and the program it makes prints what `ju0 check` prints. ju compiles defs, consts and examples over `Int`, `Nat` and `Bool` so far, and says so for anything else.
 
 ```
 make check    # the entry is current, its own tests pass, and it conforms to the spec

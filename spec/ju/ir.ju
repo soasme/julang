@@ -7,7 +7,7 @@ use std.text.nat_text
 use std.seq.{flat, upto}
 use ju0.syntax.{Expr, Stmt, Body, Item, Module, Param, Arg, TypeRef, emit_expr, render_tokens}
 use ju0.eval.{Program, Value, Check}
-use ju.compile.{word, lets, numbered, def_params, ordered, overflow_text}
+use ju.front.{word, lets, numbered, def_params, ordered, overflow_text}
 
 enum Op {
   Push(Int), Get(Nat), Set(Nat), Load(String), Store(String),

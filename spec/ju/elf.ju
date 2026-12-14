@@ -22,10 +22,10 @@ def segment(flags: Nat, offset: Nat, at: Nat, size: Nat, memory: Nat) -> Seq[Nat
 def machine_of(arch: String) -> Nat = if arch == "x86_64" then 62 else 183
 
 def elf(arch: String, u: Unit) -> Seq[Nat] =
-  let img = image(arch, u, base + headers)
-  let code_end = headers + img.code.len
-  (header(machine_of(arch), base + headers) ++ segment(5, 0, base, code_end, code_end) ++
-    segment(6, code_end, img.data_at, img.data.len, img.memory) ++ img.code ++ img.data)
+  let img = image(arch, "linux", u, base + headers)
+  let size = headers + img.bytes.len
+  (header(machine_of(arch), base + headers) ++ segment(5, 0, base, size, size) ++
+    segment(6, 0, img.memory_at, 0, img.memory) ++ img.bytes)
 
 example headers_have_their_sizes
   check header(62, 0).len == 64 && segment(5, 0, 0, 0, 0).len == 56 && headers == 64 + 2 * 56
