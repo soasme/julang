@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0
+
+* Specs can use a clock: `uses clock: Clock` declares it, actions and queries read it with `clock.now()`, and examples move it with `advance n`. Defs, types and record invariants can't read it, as with state. `advance` in a module without a clock is error E424
+* `ju0 explore` draws `advance` steps between the calls of a trace, and shrinking makes two adjacent steps one
+* A `ju0 run` session can say `advance n`
+* `ju0 pin` writes, for each unpinned boundary a trace tells apart, an example that pins it the way the spec decides it now, ready to append
+* The shortlink case reads the time from its clock instead of taking it as a parameter, and the tutorial has a section on time
+* New conformance cases pin that types and record invariants can't use state, a hole at the very end of a file, and each clock error
+
 ## 0.6.0
 
 * `ju0 diff old.ju new.ju` shows a spec change as changed behaviour: the old examples whose outcome changes, and the shortest trace whose calls now give something else
