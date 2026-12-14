@@ -5,7 +5,7 @@ module ju0.explore
 
 use ju0.lexer.{Token, TokenKind, Pos, join_sep, lex}
 use ju0.syntax.{TypeRef, Variant, FieldDecl, NamedExpr, Param, Expr, Item, Module, Header, parse, emit_item, emit_header, emit_expr, render_tokens, sym, kw}
-use ju0.eval.{Program, Value, flat, item_label, run_check, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, advanced, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all, subst, erase, construct}
+use ju0.eval.{Program, Value, flat, item_label, run_check, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, advanced, binop, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all, subst, erase, construct}
 
 const traces: Nat = 100
 
@@ -234,7 +234,18 @@ def replay(p: Program, calls: Seq[Call], st: Map[String, Value], done: Seq[Call]
 def without(xs: Seq[Call], i: Nat) -> Seq[Call] = xs.slice(0, i) ++ xs.slice(i + 1, xs.len)
 
 def shrink(p: Program, q: Option[Program], f: Found, i: Nat) -> Found =
-  if i >= f.calls.len then narrow(p, q, f, 0, 0) else shrink_on(p, q, f, i, judged(p, q, without(f.calls, i)))
+  if i >= f.calls.len then merge(p, q, f, 0) else shrink_on(p, q, f, i, judged(p, q, without(f.calls, i)))
+
+def merged(cs: Seq[Call], i: Nat) -> Seq[Call] =
+  cs.slice(0, i) ++ [Call { op: "advance", args: [FieldValue { name: "by", value: binop("+", cs[i].args[0].value, cs[i + 1].args[0].value).unwrap() }] }] ++ cs.slice(i + 2, cs.len)
+
+def merge(p: Program, q: Option[Program], f: Found, i: Nat) -> Found =
+  (if i + 1 >= f.calls.len then narrow(p, q, f, 0, 0)
+  else if f.calls[i].op == "advance" && f.calls[i + 1].op == "advance" then merge_on(p, q, f, i, judged(p, q, merged(f.calls, i)))
+  else merge(p, q, f, i + 1))
+
+def merge_on(p: Program, q: Option[Program], f: Found, i: Nat, g: Option[Found]) -> Found =
+  if g.any(x => x.error == f.error) then shrink(p, q, g.unwrap(), 0) else merge(p, q, f, i + 1)
 
 def shrink_on(p: Program, q: Option[Program], f: Found, i: Nat, shorter: Option[Found]) -> Found =
   if shorter.any(g => g.error == f.error) then shrink(p, q, shorter.unwrap(), 0) else shrink(p, q, f, i + 1)
@@ -503,7 +514,7 @@ const ticking_src: String = "module m\nuses clock: Clock\nstate volatile\n  last
 def advance_by(n: Int) -> Call = Call { op: "advance", args: [FieldValue { name: "by", value: VInt(n) }] }
 
 example traces_advance_the_clock
-  check explored(ticking_src).found == Some(Found { calls: [advance_by(2), advance_by(3), Call { op: "tick", args: [] }], error: "error[E412] invariant early violated" })
+  check explored(ticking_src).found == Some(Found { calls: [advance_by(5), Call { op: "tick", args: [] }], error: "error[E412] invariant early violated" })
   check call_text(advance_by(5)) == "advance 5"
 
 example draws_and_shrinks_reach_every_part

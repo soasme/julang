@@ -206,8 +206,7 @@ A def can't read the clock: pass it the time instead, so the def stays a plain f
 ```
 $ ju0 explore ticking.ju
 FAIL error[E412] invariant early violated
-  advance 2
-  advance 3
+  advance 5
   tick()
 theorems: 0, failed: 0
 traces: 1, failed: 1
