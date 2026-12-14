@@ -14,8 +14,8 @@ def done(code, out="", err=""):
     if "--keep-runs" in sys.argv:
         state["runs"] = runs
     json.dump(state, open("tally.json", "w"))
-    sys.stdout.write(out)
-    sys.stderr.write(err)
+    sys.stdout.buffer.write(out.encode())
+    sys.stderr.buffer.write(err.encode())
     sys.exit(code)
 
 
