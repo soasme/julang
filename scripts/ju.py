@@ -18,7 +18,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SPECS = ([ROOT / f"spec/ju/{n}.ju" for n in ["build", "macho", "elf", "image", "arm64", "x86", "machine", "wasm", "ir", "front"]]
+SPECS = ([ROOT / f"spec/ju/{n}.ju" for n in ["build", "macho", "elf", "image", "arm64", "x86", "machine", "wasm", "lower", "runtime", "ir", "front"]]
          + [ROOT / f"spec/ju0/{n}.ju" for n in ["lexer", "syntax", "eval", "explore", "cli"]]
          + [ROOT / f"std/{n}.ju" for n in ["text", "seq"]])
 TARGETS = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu", "wasm32-wasi"]

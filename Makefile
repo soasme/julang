@@ -39,7 +39,7 @@ conformance: build
 # wherever node is
 HOST = $(shell uname -sm | tr ' ' :)
 HOST_TARGET = $(patsubst $(HOST)=%,%,$(filter $(HOST)=%,Darwin:arm64=aarch64-apple-darwin Darwin:x86_64=x86_64-apple-darwin Linux:aarch64=aarch64-unknown-linux-gnu Linux:x86_64=x86_64-unknown-linux-gnu))
-JU_MODULES = build macho elf image arm64 x86 machine wasm ir front
+JU_MODULES = build macho elf image arm64 x86 machine wasm lower runtime ir front
 JU = $(JU_MODULES:%=spec/ju/%.ju) $(SPEC)/lexer.ju $(SPEC)/syntax.ju $(SPEC)/eval.ju $(SPEC)/explore.ju $(SPEC)/cli.ju $(LIB)
 ju: build
 	for i in $$(seq $(words $(JU_MODULES))); do $(JU0) check $$(echo $(JU) | cut -d' ' -f$$i-) || exit 1; done

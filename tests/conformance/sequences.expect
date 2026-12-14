@@ -1,0 +1,11 @@
+$ ju0 check sequences.ju
+exit 1
+--- stdout
+ok   sequences
+FAIL out_of_range: error[E405] index out of range: 4
+FAIL slice_out_of_range: error[E405] index out of range: -1
+FAIL element_boundary: error[E410] value -2 is not a Nat
+FAIL whole_boundary: error[E410] value 3 is not a Seq[Int]
+FAIL index_kind: error[E402] wrong kind of value for []
+FAIL shown: error[E410] value [1, true] is not a Nat
+examples: 7, failed: 6

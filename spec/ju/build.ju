@@ -4,7 +4,8 @@ module ju.build
   verify standard
 
 use ju.front.loaded
-use ju.ir.{Unit, lower}
+use ju.ir.Unit
+use ju.lower.lower
 use ju.wasm.{module_bytes, hex}
 use ju.elf.elf
 use ju.macho.macho

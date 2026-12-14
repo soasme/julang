@@ -1,0 +1,198 @@
+module ju.lower
+  owners ju_core
+  edition 2027
+  verify standard
+
+use std.text.nat_text
+use std.seq.{flat, distinct, upto}
+use ju0.syntax.{Expr, Stmt, Body, Item, Module, Param, Arg, TypeRef, emit_expr, render_tokens}
+use ju0.eval.{Program, Value, Check, type_text}
+use ju.front.{word, lets, numbered, def_params, ordered, overflow_text}
+use ju.ir.{Op, Fn, Unit, function, text, fail, guard, either, kind_error, fallible, as_bool, is_kind, field, item, inc, seq_kind}
+use ju.runtime.runtime
+
+record Lx
+  slots: Map[String, Nat]
+  consts: Map[String, Value]
+  defs: Map[String, Seq[Param]]
+  t: Nat
+
+record Built
+  ops: Seq[Op]
+  next: Nat
+  lx: Lx
+
+const most_depth: Nat = 10000
+
+def inner(lx: Lx) -> Lx = Lx { ..lx, t: lx.t + 1 }
+
+def expect_int(i: Nat, op: String) -> Seq[Op] = guard([Get(i), Push(1), Prim("and"), Prim("eqz")], kind_error(op))
+
+def expect_ints(t: Nat, op: String) -> Seq[Op] = guard([Get(t), Get(t + 1), Prim("and"), Push(1), Prim("and"), Prim("eqz")], kind_error(op))
+
+def expect_bool(i: Nat, op: String) -> Seq[Op] = guard([Get(i), Push(3), Prim("and"), Push(2), Prim("ne")], kind_error(op))
+
+def overflow(test: Seq[Op]) -> Seq[Op] = guard(test, fail("E900", overflow_text))
+
+def comparison(op: String) -> String =
+  match op { "==" => "eq", "!=" => "ne", "<" => "lt_s", "<=" => "le_s", ">" => "gt_s", _ => "ge_s" }
+
+def string_of(s: String) -> Seq[Op] = text(s) ++ [Call("rt_str")]
+
+def seq_of(lx: Lx, parts: Seq[Seq[Op]]) -> Seq[Op] =
+  ([Push(parts.len), Call("rt_seq"), Set(lx.t)] ++
+    flat(upto(0, parts.len).map(i => [Get(lx.t), Push(16 + 8 * i), Prim("add")] ++ parts[i] ++ [Prim("store64")])) ++ [Get(lx.t)])
+
+def value(lx: Lx, v: Value) -> Seq[Op] =
+  match v {
+    VStr(s) => string_of(s),
+    VSeq(xs) => seq_of(lx, xs.map(x => value(inner(lx), x))),
+    _ => [Push(word(v))]
+  }
+
+def divided(t: Nat, op: String) -> Seq[Op] =
+  ([Get(t), Push(1), Prim("shr_s"), Set(t), Get(t + 1), Push(1), Prim("shr_s"), Set(t + 1)] ++
+    guard([Get(t + 1), Prim("eqz")], fail("E403", "division by zero")) ++
+    [Get(t), Get(t + 1), Prim("div_s"), Set(t + 2), Get(t), Get(t + 1), Prim("rem_s"), Set(t + 3)] ++
+    [Get(t + 3), Push(0), Prim("ne"), Get(t + 3), Get(t + 1), Prim("xor"), Push(0), Prim("lt_s"), Prim("and"),
+      If(0, [Get(t + 2), Push(1), Prim("sub"), Set(t + 2), Get(t + 3), Get(t + 1), Prim("add"), Set(t + 3)], [])] ++
+    (if op == "/" then overflow([Get(t + 2), Get(t + 2), Prim("add_ovf")]) ++ [Get(t + 2), Get(t + 2), Prim("add"), Push(1), Prim("or")]
+    else [Get(t + 3), Get(t + 3), Prim("add"), Push(1), Prim("or")]))
+
+def equal(t: Nat) -> Seq[Op] =
+  [Get(t), Get(t + 1), Prim("eq"), If(1, [Push(6)], [Get(t), Get(t + 1), Prim("or"), Push(7), Prim("and"), If(1, [Push(2)], [Get(t), Get(t + 1), Call("rt_equal")])])]
+
+def ordering(t: Nat, op: String) -> Seq[Op] =
+  [Get(t), Get(t + 1), Prim("and"), Push(1), Prim("and"),
+    If(1, [Get(t), Get(t + 1)] ++ as_bool(comparison(op)),
+      guard(is_kind(t, 1) ++ is_kind(t + 1, 1) ++ [Prim("and"), Prim("eqz")], kind_error(op)) ++
+        [Get(t), Get(t + 1), Call("rt_compare"), Push(0)] ++ as_bool(comparison(op)))]
+
+def member(t: Nat, op: String) -> Seq[Op] =
+  guard(is_kind(t + 1, seq_kind) ++ [Prim("eqz")], kind_error(op)) ++ [Get(t + 1), Get(t), Call("rt_find"), Push(0)] ++ as_bool((if op == "in" then "ne" else "eq"))
+
+def binary(t: Nat, op: String) -> Seq[Op] =
+  (if op == "==" then equal(t)
+  else if op == "!=" then equal(t) ++ [Push(4), Prim("xor")]
+  else if op == "in" || op == "!in" then member(t, op)
+  else if op == "++" then [Get(t), Get(t + 1)] ++ fallible("rt_concat")
+  else if op == "+" then expect_ints(t, op) ++ overflow([Get(t), Push(1), Prim("sub"), Get(t + 1), Prim("add_ovf")]) ++ [Get(t), Push(1), Prim("sub"), Get(t + 1), Prim("add")]
+  else if op == "-" then expect_ints(t, op) ++ overflow([Get(t), Get(t + 1), Prim("sub_ovf")]) ++ [Get(t), Get(t + 1), Prim("sub"), Push(1), Prim("or")]
+  else if op == "*" then expect_ints(t, op) ++ overflow([Get(t), Push(1), Prim("shr_s"), Get(t + 1), Push(1), Prim("sub"), Prim("mul_ovf")]) ++ [Get(t), Push(1), Prim("shr_s"), Get(t + 1), Push(1), Prim("sub"), Prim("mul"), Push(1), Prim("or")]
+  else if op == "/" || op == "%" then expect_ints(t, op) ++ divided(t, op)
+  else ordering(t, op))
+
+def logic(lx: Lx, op: String, a: Expr, b: Expr) -> Seq[Op] =
+  (expr(lx, a) ++ [Set(lx.t)] ++ expect_bool(lx.t, op) ++ [Get(lx.t), Push((if op == "||" then 6 else 2)), Prim("eq")] ++
+    [If(1, [Push((if op == "&&" then 2 else 6))], expr(lx, b) ++ [Set(lx.t)] ++ expect_bool(lx.t, op) ++ [Get(lx.t)])])
+
+def called(lx: Lx, f: String, xs: Seq[Expr]) -> Seq[Op] =
+  (flat(xs.map(x => expr(lx, x))) ++
+    guard([Load("depth"), Push(most_depth), Prim("ge_s")], fail("E421", "calls to " ++ f ++ " nest deeper than " ++ nat_text(most_depth))) ++
+    [Load("depth"), Push(1), Prim("add"), Store("depth"), Call("f_" ++ f), Load("depth"), Push(1), Prim("sub"), Store("depth")] ++
+    [Load("failed"), If(0, [Push(0), Return], [])])
+
+def method(lx: Lx, x: Expr, m: String, args: Seq[Arg]) -> Seq[Op] =
+  expr(lx, x) ++ flat(args.map(a => expr(lx, a.value))) ++ fallible("rt_" ++ m)
+
+def expr(lx: Lx, e: Expr) -> Seq[Op] =
+  match e {
+    EInt(n) => [Push(2 * n + 1)],
+    EBool(b) => [Push((if b then 6 else 2))],
+    EStr(s) => string_of(s),
+    ESeq(xs) => seq_of(lx, xs.map(x => expr(inner(lx), x))),
+    EParen(x) => expr(lx, x),
+    EVar(n) => (if n in lx.slots then [Get(lx.slots.get(n).unwrap())] else value(lx, lx.consts.get(n).unwrap())),
+    EIndex(x, k) => expr(lx, x) ++ expr(lx, k) ++ fallible("rt_index"),
+    EField(x, m) => method(lx, x, m, []),
+    ECall(EField(x, m), args) => method(lx, x, m, args),
+    EUnary(op, x) => (expr(lx, x) ++ [Set(lx.t)] ++
+      (if op == "-" then expect_int(lx.t, op) ++ overflow([Push(2), Get(lx.t), Prim("sub_ovf")]) ++ [Push(2), Get(lx.t), Prim("sub")]
+      else expect_bool(lx.t, op) ++ [Get(lx.t), Push(4), Prim("xor")])),
+    EBinary(op, a, b) => (if op == "&&" || op == "||" || op == "==>" then logic(lx, op, a, b)
+      else expr(lx, a) ++ expr(lx, b) ++ [Set(lx.t + 1), Set(lx.t)] ++ binary(lx.t, op)),
+    EIf(c, x, y) => expr(lx, c) ++ [Set(lx.t)] ++ expect_bool(lx.t, "if") ++ [Get(lx.t), Push(6), Prim("eq"), If(1, expr(lx, x), expr(lx, y))],
+    ECall(EVar(f), args) => called(lx, f, ordered(lx.defs.get(f).unwrap(), args)),
+    _ => []
+  }
+
+def type_fn_name(t: TypeRef) -> String = "ty_" ++ type_text(t)
+
+def wrong(t: TypeRef) -> Seq[Op] =
+  match t.name {
+    "Int" => [Get(0), Push(1), Prim("and"), Prim("eqz")],
+    "Nat" => [Get(0), Push(1), Prim("and"), Prim("eqz"), Get(0), Push(0), Prim("lt_s"), Prim("or")],
+    "Bool" => [Get(0), Push(3), Prim("and"), Push(2), Prim("ne")],
+    "String" => is_kind(0, 1) ++ [Prim("eqz")],
+    _ => is_kind(0, seq_kind) ++ [Prim("eqz")]
+  }
+
+def type_fn(t: TypeRef) -> Fn =
+  function(type_fn_name(t), 1, guard(wrong(t), [Get(0)] ++ text(type_text(t)) ++ [Call("rt_fail_value"), Return]) ++
+    (if t.name == "Seq" then [Push(0), Set(1), While([Get(1)] ++ field(0, 8) ++ [Prim("lt_s")], item(0, 1) ++ [Call(type_fn_name(t.args[0])), Prim("drop"), Load("failed"), If(0, [Push(0), Return], [])] ++ inc(1))] else []) ++
+    [Push(0)])
+
+def types_in(t: TypeRef) -> Seq[TypeRef] = [t] ++ flat(t.args.map(a => types_in(a)))
+
+def boundary(i: Nat, t: TypeRef) -> Seq[Op] = [Get(i), Call(type_fn_name(t)), Prim("drop"), Load("failed"), If(0, [Push(0), Return], [])]
+
+def checked(lx: Lx, e: Expr) -> Seq[Op] =
+  (expr(lx, e) ++ [Set(lx.t), Get(lx.t), Push(6), Prim("eq")] ++
+    [If(0, [], [Get(lx.t), Push(2), Prim("eq"), If(0, [Push(0), Push(0)] ++ text("check failed: " ++ render_tokens(emit_expr(e))) ++ [Call("rt_fail"), Return], kind_error("check"))])])
+
+def stmts(ss: Seq[Stmt], i: Nat, b: Built) -> Built =
+  (if i >= ss.len then b
+  else stmts(ss, i + 1, match ss[i] {
+    SLet(x, e) => Built { ops: b.ops ++ expr(b.lx, e) ++ [Set(b.next)], next: b.next + 1, lx: Lx { ..b.lx, slots: b.lx.slots.put(x, b.next) } },
+    SCheck(e) => Built { ..b, ops: b.ops ++ checked(b.lx, e) },
+    _ => b
+  }))
+
+def def_fn(lx: Lx, n: String, ps: Seq[Param], ret: TypeRef, body: Body) -> Fn =
+  let slots = ps.len + (match body { Inline(_) => 0, Block(ss, _) => lets(ss) })
+  let own = Lx { ..lx, slots: numbered(ps.map(p => p.name), 0, {}), t: slots + 1 }
+  let entry = flat(upto(0, ps.len).map(i => boundary(i, ps[i].ty)))
+  let b = (match body {
+    Inline(e) => Built { ops: expr(own, e), next: ps.len, lx: own },
+    Block(ss, e) => (match stmts(ss, 0, Built { ops: [], next: ps.len, lx: own }) { s => Built { ..s, ops: s.ops ++ expr(s.lx, e) } })
+  })
+  function("f_" ++ n, ps.len, entry ++ b.ops ++ [Set(slots)] ++ boundary(slots, ret) ++ [Get(slots)])
+
+def example_fn(lx: Lx, k: Nat, ss: Seq[Stmt]) -> Fn =
+  let b = stmts(ss, 0, Built { ops: [], next: 0, lx: Lx { ..lx, t: lets(ss) } })
+  function("ex" ++ nat_text(k), 0, b.ops ++ [Push(0)])
+
+def out(s: String) -> Seq[Op] = text(s) ++ [Call("rt_out"), Prim("drop")]
+
+def run_check(k: Nat, c: Check) -> Seq[Op] =
+  match c {
+    CExample(n, _) => ([Push(0), Store("failed"), Push(0), Store("depth"), Call("ex" ++ nat_text(k)), Prim("drop"), Load("failed")] ++
+      [If(0, out("FAIL " ++ n ++ ": ") ++ [Load("code_len"), If(0, out("error[") ++ [Load("code"), Load("code_len"), Call("rt_out"), Prim("drop")] ++ out("] "), [])] ++
+        [Load("text"), Load("text_len"), Call("rt_out"), Prim("drop")] ++ out("\n") ++ [Load("failures"), Push(1), Prim("add"), Store("failures")],
+        out("ok   " ++ n ++ "\n"))]),
+    CTheorem(n, _) => out("skip " ++ n ++ "\n")
+  }
+
+def is_example(c: Check) -> Bool = match c { CExample(_, _) => true, CTheorem(_, _) => false }
+
+def main_fn(p: Program) -> Fn =
+  let holes = p.holes.map(h => "hole ?" ++ h.name ++ " in " ++ h.item ++ "\n")
+  function("main", 0, ([Buffer("heap"), Store("heap")] ++ flat(holes.map(h => out(h))) ++ flat(upto(0, p.checks.len).map(k => run_check(k, p.checks[k]))) ++
+    out("examples: " ++ nat_text(p.checks.filter(c => is_example(c)).len) ++ ", failed: ") ++ [Load("failures"), Call("rt_nat"), Prim("drop")] ++ out("\n") ++
+    [Load("failures"), Push(0), Prim("ne")]))
+
+def def_types(i: Item) -> Seq[TypeRef] =
+  match i { IDef(_, _, ps, ret, _) => flat(ps.map(p => types_in(p.ty))) ++ types_in(ret), _ => [] }
+
+def lower(m: Module, p: Program) -> Unit =
+  let lx = Lx { slots: {}, consts: p.consts, defs: def_params(m), t: 0 }
+  let types = distinct(flat(m.items.map(i => def_types(i))).map(t => type_text(t)), 0, [])
+  let checkers = flat(types.map(n => flat(m.items.map(i => def_types(i))).filter(t => type_text(t) == n).slice(0, 1))).map(t => type_fn(t))
+  let defs = flat(m.items.map(i => match i { IDef(n, _, ps, ret, b) => [def_fn(lx, n, ps, ret, b)], _ => [] }))
+  let examples = flat(upto(0, p.checks.len).map(k => match p.checks[k] { CExample(_, ss) => [example_fn(lx, k, ss)], CTheorem(_, _) => [] }))
+  Unit { fns: runtime ++ checkers ++ defs ++ examples ++ [main_fn(p)], entry: "main" }
+
+example expressions_lower_to_the_stack
+  check expr(Lx { slots: {}, consts: {}, defs: {}, t: 0 }, EInt(3)) == [Push(7)]
+  check comparison("<=") == "le_s" && comparison(">=") == "ge_s"
+  check types_in(TypeRef { name: "Seq", args: [TypeRef { name: "Nat", args: [] }] }).map(t => type_text(t)) == ["Seq[Nat]", "Nat"]

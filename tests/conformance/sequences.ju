@@ -1,0 +1,23 @@
+module sequences
+const primes: Seq[Nat] = [2, 3, 5, 7]
+def total(xs: Seq[Int], i: Nat) -> Int = if i >= xs.len then 0 else xs[i] + total(xs, i + 1)
+def rest(xs: Seq[Nat]) -> Seq[Nat] = xs.slice(1, xs.len)
+def nested() -> Seq[Seq[String]] = [["a"], [], ["b", "c"]]
+example sequences
+  check total(primes, 0) == 17 && rest(primes) == [3, 5, 7]
+  check [1, 2] ++ [3] == [1, 2, 3] && [] == rest([1]) && [1] != [2]
+  check nested()[2][1] == "c" && nested().len == 3
+  check primes.contains(5) && !primes.contains(4) && 7 in primes && 8 !in primes
+  check [["x"]] == [["x"]]
+example out_of_range
+  check primes[4] == 0
+example slice_out_of_range
+  check primes.slice(-1, 2) == []
+example element_boundary
+  check rest([1, -2]) == []
+example whole_boundary
+  check total(3, 0) == 0
+example index_kind
+  check primes["a"] == 2
+example shown
+  check rest([[1, true], ["a\"b"]]) == []
