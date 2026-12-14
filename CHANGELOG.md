@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+* `ju0 diff old.ju new.ju` shows a spec change as changed behaviour: the old examples whose outcome changes, and the shortest trace whose calls now give something else
+* `ju0 boundaries` shows, under each unpinned boundary, the shortest trace that tells the spec from the changed one, and what its last call gives and could give
+* `ju0 boundaries` also leaves out each guarded arm of an action or query, and lists the arms no example reaches
+* Rendered code writes `!in`, `!x` and a prefix minus against what follows, as in `-a` and `f(-1)`
+* The tutorial reviews a change to the cart with `ju0 diff`
+* The differential test also compares `ju0 diff` of a program and its mutation with the spec
+
 ## 0.5.0
 
 * Specs can leave holes, such as `when ?full => n`: `ju0 check` lists them, reaching one is error E423 with the values in scope, and `ju0 explore` shrinks a trace to the shortest way to reach it
