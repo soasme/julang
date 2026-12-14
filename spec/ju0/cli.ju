@@ -48,7 +48,7 @@ def static_code(e: StaticError) -> String =
     DuplicateName(_) => "E301", UnknownType(_) => "E302", TypeArity(_) => "E303", AssignInQuery(_) => "E304",
     AssignToNonState(_) => "E305", DoubleAssign(_) => "E306", ConstFailed(_, _) => "E307", StateInitFailed(_, _) => "E308",
     InitialInvariantFailed(_) => "E309", UnknownModule(_) => "E310", NotImportable(_, _) => "E311", ModuleCycle(_) => "E312",
-    DuplicateModule(_) => "E313"
+    DuplicateModule(_) => "E313", EffectBreach(_, _, _) => "E314"
   }
 
 def static_text(e: StaticError) -> String =
@@ -65,7 +65,8 @@ def static_text(e: StaticError) -> String =
     UnknownModule(n) => "unknown module " ++ n,
     NotImportable(m, n) => n ++ " is not a type, const or def of " ++ m,
     ModuleCycle(n) => "module " ++ n ++ " is in a use cycle",
-    DuplicateModule(n) => "module " ++ n ++ " is given twice"
+    DuplicateModule(n) => "module " ++ n ++ " is given twice",
+    EffectBreach(what, kind, n) => what ++ " cannot use " ++ kind ++ " " ++ n
   }
 
 def static_message(file: String, e: StaticError) -> String =
@@ -301,10 +302,20 @@ example failures_name_the_check
 
 example queries_cannot_step
   check check_sources(one("context.ju", context_src)) == CliOutput {
-    exit_code: 1,
-    stdout: "FAIL sneaky_fails: error[E415] bump cannot be used here\nexamples: 1, failed: 1\n",
-    stderr: ""
+    exit_code: 2,
+    stdout: "",
+    stderr: "error[E314] context.ju: query sneaky cannot use action bump\n"
   }
+
+example defs_cannot_read_state
+  check check_sources(one("m.ju", "module m\nstate volatile\n  n: Nat = 0\ndef twice(x: Nat) -> Nat = x + n\n")) == CliOutput {
+    exit_code: 2,
+    stdout: "",
+    stderr: "error[E314] m.ju: def twice cannot use state n\n"
+  }
+
+example locals_shadow_state
+  check check_sources(one("m.ju", "module m\nstate volatile\n  n: Nat = 0\ndef twice(n: Nat) -> Nat = [1].map(n => n + 1)[0] + n\n")).exit_code == 0
 
 example lex_errors_exit_two
   check check_sources(one("m.ju", "module m\n# note\n")) == CliOutput { exit_code: 2, stdout: "", stderr: "error[E101] m.ju:2:1 comments are not allowed\n" }

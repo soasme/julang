@@ -43,7 +43,8 @@ enum StaticError {
   DuplicateName(String), UnknownType(String), TypeArity(String),
   AssignInQuery(String), AssignToNonState(String), DoubleAssign(String),
   ConstFailed(String, EvalError), StateInitFailed(String, EvalError), InitialInvariantFailed(String),
-  UnknownModule(String), NotImportable(String, String), ModuleCycle(String), DuplicateModule(String)
+  UnknownModule(String), NotImportable(String, String), ModuleCycle(String), DuplicateModule(String),
+  EffectBreach(String, String, String)
 }
 
 enum TypeInfo { AliasType(TypeRef, Option[Expr]), RecordType(Seq[FieldDecl], Seq[NamedExpr]), EnumType(Seq[Variant]) }
@@ -291,6 +292,77 @@ def item_assign_error(vars: Seq[String], i: Item) -> Option[StaticError] =
     _ => None
   }
 
+def pattern_names(p: Pattern) -> Seq[String] =
+  match p { PBind(n) => [n], PCtor(_, ps) => flat(ps.map(q => pattern_names(q))), _ => [] }
+
+def free_names(e: Expr, bound: Seq[String]) -> Seq[String] =
+  match e {
+    EVar(n) => (if bound.contains(strip_prime(n)) then [] else [strip_prime(n)]),
+    ECall(f, args) => free_names(f, bound) ++ flat(args.map(a => free_names(a.value, bound))),
+    EField(t, _) => free_names(t, bound),
+    EIndex(t, k) => free_names(t, bound) ++ free_names(k, bound),
+    EUnary(_, x) => free_names(x, bound),
+    EBinary(_, l, r) => free_names(l, bound) ++ free_names(r, bound),
+    ELambda(ps, b) => free_names(b, bound ++ ps),
+    EIf(c, a, b) => free_names(c, bound) ++ free_names(a, bound) ++ free_names(b, bound),
+    EMatch(s, arms) => free_names(s, bound) ++ flat(arms.map(a => free_names(a.body, bound ++ pattern_names(a.pattern)))),
+    ERecord(_, base, fs) => maybe_names(base, bound) ++ flat(fs.map(f => free_names(f.value.get_or(EVar(f.name)), bound))),
+    ESeq(xs) => flat(xs.map(x => free_names(x, bound))),
+    ESet(xs) => flat(xs.map(x => free_names(x, bound))),
+    EParen(x) => free_names(x, bound),
+    EQuant(_, ps, b) => free_names(b, bound ++ ps.map(q => q.name)),
+    _ => []
+  }
+
+def maybe_names(e: Option[Expr], bound: Seq[String]) -> Seq[String] = match e { Some(x) => free_names(x, bound), None => [] }
+
+def block_names(ss: Seq[Stmt], e: Expr, bound: Seq[String]) -> Seq[String] =
+  (if ss.len == 0 then free_names(e, bound)
+  else match ss[0] {
+    SLet(x, v) => free_names(v, bound) ++ block_names(ss.slice(1, ss.len), e, bound ++ [x]),
+    SAssign(_, v) => free_names(v, bound) ++ block_names(ss.slice(1, ss.len), e, bound),
+    _ => block_names(ss.slice(1, ss.len), e, bound)
+  })
+
+def body_names(b: Body, bound: Seq[String]) -> Seq[String] =
+  match b { Inline(e) => free_names(e, bound), Block(ss, e) => block_names(ss, e, bound) }
+
+def op_names(lets: Seq[Stmt], arms: Seq[Arm], bound: Seq[String]) -> Seq[String] =
+  (if lets.len > 0 then (match lets[0] {
+    SLet(x, v) => free_names(v, bound) ++ op_names(lets.slice(1, lets.len), arms, bound ++ [x]),
+    _ => op_names(lets.slice(1, lets.len), arms, bound)
+  })
+  else flat(arms.map(a => maybe_names(a.guard, bound) ++ body_names(a.body, bound))))
+
+record Uses
+  what: String
+  names: Seq[String]
+  pure: Bool
+
+def item_uses(i: Item) -> Seq[Uses] =
+  match i {
+    ITypeAlias(n, _, r) => [Uses { what: "type " ++ n, names: maybe_names(r, ["self"]), pure: true }],
+    IRecord(n, fs, invs) => invs.map(v => Uses { what: "record " ++ n, names: free_names(v.expr, fs.map(f => f.name)), pure: true }),
+    IConst(n, _, e) => [Uses { what: "const " ++ n, names: free_names(e, []), pure: true }],
+    IDef(n, ps, _, b) => [Uses { what: "def " ++ n, names: body_names(b, ps.map(q => q.name)), pure: true }],
+    IState(_, vs) => vs.map(v => Uses { what: "state " ++ v.name, names: free_names(v.init, []), pure: true }),
+    IOp(QueryOp, n, ps, _, lets, arms) => [Uses { what: "query " ++ n, names: op_names(lets, arms, ps.map(q => q.name)), pure: false }],
+    IInvariant(v) => [Uses { what: "invariant " ++ v.name, names: free_names(v.expr, []), pure: false }],
+    IDeclared(n, ps, _, e) => [Uses { what: "def " ++ n, names: free_names(e, ps.map(q => q.name) ++ ["result"]), pure: true }],
+    ITheorem(n, e) => [Uses { what: "theorem " ++ n, names: free_names(e, []), pure: true }],
+    _ => []
+  }
+
+def effect_kind(m: Module, n: String) -> String =
+  (if state_names(m).contains(n) then "state"
+  else flat(m.items.map(i => match i {
+    IOp(k, x, _, _, _, _) => (if x == n then [if k == ActionOp then "action" else "query"] else []),
+    _ => []
+  })).get(0).get_or(""))
+
+def effect_error(m: Module, u: Uses) -> Option[StaticError] =
+  u.names.filter(n => effect_kind(m, n) == "action" || (u.pure && effect_kind(m, n) != "")).get(0).map(n => EffectBreach(u.what, effect_kind(m, n), n))
+
 def static_error(m: Module, im: Imported) -> Option[StaticError] =
   let types = builtin_types ++ flat(m.items.map(i => type_names(i))) ++ im.types
   first_some([
@@ -300,8 +372,12 @@ def static_error(m: Module, im: Imported) -> Option[StaticError] =
     first_duplicate(flat(m.items.map(i => invariant_names(i)))).map(n => DuplicateName(n)),
     first_duplicate(flat(m.items.map(i => check_names(i)))).map(n => DuplicateName(n)),
     first_some(m.items.map(i => item_shape_error(types, i))),
-    first_some(m.items.map(i => item_assign_error(state_names(m), i)))
+    first_some(m.items.map(i => item_assign_error(state_names(m), i))),
+    first_some(flat_uses(m.items.map(i => item_uses(i))).map(u => effect_error(m, u)))
   ])
+
+def flat_uses(xss: Seq[Seq[Uses]]) -> Seq[Uses] =
+  if xss.len == 0 then [] else xss[0] ++ flat_uses(xss.slice(1, xss.len))
 
 def add_ctors(cs: Map[String, CtorInfo], owner: String, vs: Seq[Variant], i: Nat) -> Map[String, CtorInfo] =
   (if i >= vs.len then cs

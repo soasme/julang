@@ -1,0 +1,4 @@
+$ ju0 check pure_def.ju
+exit 2
+--- stderr
+error[E314] pure_def.ju: def twice cannot use state n
