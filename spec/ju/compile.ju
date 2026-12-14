@@ -371,17 +371,24 @@ def program_code(m: Module, p: Program) -> Seq[String] =
     flat(m.items.map(i => match i { IDef(n, _, ps, ret, b) => def_code(cx, n, ps, ret, b), _ => [] })) ++
     flat(upto(0, p.checks.len).map(k => check_code(cx, k, p.checks[k]))) ++ main_code(p))
 
-def compile(src: Source) -> Result[String, String] =
+record Loaded
+  parsed: Module
+  program: Program
+
+def loaded(src: Source) -> Result[Loaded, String] =
   match load_sources([src]) {
     Err(msg) => Err(msg),
     Ok(p) => (match parse_sources([src], 0, []) {
       Err(msg) => Err(msg),
       Ok(ms) => (match first_gap(ms[0].items.map(i => item_gap(Cx { slots: {}, consts: p.consts, defs: def_params(ms[0]) }, i))) {
         Some(what) => Err("error[E900] " ++ src.path ++ ": ju can't compile " ++ what ++ " yet\n"),
-        None => Ok(join(program_code(ms[0], p).map(l => l ++ "\n")))
+        None => Ok(Loaded { parsed: ms[0], program: p })
       })
     })
   }
+
+def compile(src: Source) -> Result[String, String] =
+  match loaded(src) { Err(msg) => Err(msg), Ok(l) => Ok(join(program_code(l.parsed, l.program).map(x => x ++ "\n"))) }
 
 example words_tag_values
   check word(VInt(3)) == 7 && word(VInt(-3)) == -5

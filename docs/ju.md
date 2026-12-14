@@ -2,11 +2,27 @@
 
 `ju` is the toolchain people use. ju0 is the reference interpreter. It defines what a JuLang program means and stays slow on purpose. ju compiles a program to native code that does the same thing.
 
-The spec of ju is in [`spec/ju/`](../spec/ju), and it is written in JuLang. `compile.ju` turns a module into arm64 assembly for macOS. ju reads the module with ju0's own front end: `lex`, `parse` and `load` from `spec/ju0`. So a spec ju0 rejects, ju rejects with the same error. Every const is already a value when ju generates code.
+The spec of ju is in [`spec/ju/`](../spec/ju), and it is written in JuLang, using the standard library in [`std/`](../std) as ju0's spec does. ju reads a module with ju0's own front end: `lex`, `parse` and `load` from `spec/ju0`. So a spec ju0 rejects, ju rejects with the same error. Every const is already a value when ju generates code.
+
+| File | Defines |
+| --- | --- |
+| `build.ju` | The targets, and the backend each one uses |
+| `ir.ju` | ju's intermediate form: a stack machine over 64-bit words, with structured `If`, calls and a few primitives. A module lowers to it, and ju's runtime (printing numbers, building error messages, failing an example) is written in it, so every target shares one runtime |
+| `wasm.ju` | The IR as a WebAssembly module, written byte by byte: no assembler, no linker, no C library. It imports WASI's `fd_write` and `proc_exit` |
+| `compile.ju` | What ju can compile so far, and the first backend: arm64 assembly for macOS, which the system `cc` assembles and links |
+
+ju targets:
+
+| Target | Output | Runs on |
+| --- | --- | --- |
+| `wasm32-wasi` | a `.wasm` module ju writes itself | any WASI host; the gate uses Node |
+| `aarch64-apple-darwin` | assembly, linked by `cc` | arm64 macOS |
+
+Writing every target's executable ju's own way, as the wasm backend does, is the plan: ELF with system calls for Linux, Mach-O with an ad-hoc code signature for macOS, and PE for Windows, on x86-64 and arm64. Then a target needs no assembler, linker or C library, and any target can be built on any machine.
 
 ## The contract
 
-A compiled program must print and exit as `ju0 check` does on the same file. `make ju` holds ju to this. It runs the compiler spec's own examples. Then, on arm64 macOS, it compiles every single-file `ju0 check` conformance case, runs each one natively and compares it with the case. A case that uses something ju can't compile yet is counted, not failed.
+A compiled program must print and exit as `ju0 check` does on the same file, on every target. `make ju` holds ju to this. It runs the examples of each compiler module. Then, for each target the host can run, it compiles every single-file `ju0 check` conformance case, runs it and compares it with the case: arm64 natively on arm64 macOS, and wasm under Node on any host with Node. A case that uses something ju can't compile yet is counted, not failed.
 
 ## Bootstrapping
 
@@ -19,7 +35,7 @@ ok   big
 examples: 1, failed: 0
 ```
 
-`scripts/ju.py` asks ju0 to evaluate `compile(...)` on the file. It writes the assembly to `fib.s`, then assembles and links it with the system `cc`. Once ju can compile its own spec, the output of stage 0 is the first native `ju`. The bootstrap is then checked by a fixpoint: that `ju` must compile its own spec to the same code.
+`scripts/ju.py` asks ju0 to evaluate `build(target, ...)` on the file. For `--target wasm32-wasi` it writes the module ju made, which runs with `node --stack-size=7000 scripts/wasi.mjs fib`; the larger stack is for ju0's 10000 nested calls. For arm64 macOS, the default, it writes the assembly to `fib.s`, then assembles and links it with the system `cc`. Once ju can compile its own spec, the output of stage 0 is the first native `ju`. The bootstrap is then checked by a fixpoint: that `ju` must compile its own spec to the same code.
 
 ## What ju compiles so far
 
@@ -34,7 +50,7 @@ Anything else is error E900, which names what ju can't compile yet, such as `rec
 
 Every value is one 64-bit word. An `Int` n is `2n + 1`; `false` is 2 and `true` is 6. So a tag check is one instruction, and so is the test that tells a Bool from an Int. Arithmetic works on tagged words directly. For example, `a + b` is `(a - 1) + b`, and the processor's overflow flag catches a result that doesn't fit.
 
-ju0's checks are compiled in, because they are part of what a program means. A value of the wrong kind is E402. Division by zero is E403. A parameter or result outside `Nat` or `Bool` is E410, with the value. Calls that nest deeper than 10000 are E421. An example's failure unwinds to the example, which prints `FAIL` and lets the next one run.
+Every target runs the same IR, so it computes the same way. ju0's checks are compiled in, because they are part of what a program means. A value of the wrong kind is E402. Division by zero is E403. A parameter or result outside `Nat` or `Bool` is E410, with the value. Calls that nest deeper than 10000 are E421. In the IR, a failure records its error and returns, and every call returns at once when a failure is recorded, up to the example, which prints `FAIL` and lets the next one run. Returning works on every target; WebAssembly has no other way to unwind the stack. (The arm64 backend still restores its stack pointer instead, until it is moved onto the IR.)
 
 A def is an arm64 function. Its arguments come in `x0` to `x7`. Its frame holds its parameters and `let`s, and its result goes in `x0`. Each expression leaves its value in `x0`, and a temporary goes on the stack.
 
@@ -42,4 +58,4 @@ A def is an arm64 function. Its arguments come in `x0` to `x7`. Its frame holds 
 
 - `Int` is unbounded in JuLang but 62 bits in ju so far. A result outside that range is error E900 where ju0 would go on. Compiling big integers is the next step.
 - Strings, collections, records, enums, `match`, lambdas, methods, state and actions don't compile yet, and neither do modules that `use` others.
-- Only arm64 macOS. ju emits assembly and uses the system assembler and linker; writing machine code and object files itself comes later.
+- Two targets so far. The arm64 one needs the system assembler and linker; the wasm one needs nothing.

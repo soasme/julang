@@ -1,0 +1,19 @@
+module ju.build
+  owners ju_core
+  edition 2027
+  verify standard
+
+use ju.compile.compile
+use ju.wasm.compile_wasm
+use ju0.cli.Source
+
+const targets: Seq[String] = ["aarch64-apple-darwin", "wasm32-wasi"]
+
+def build(target: String, src: Source) -> Result[String, String] =
+  (if target == "wasm32-wasi" then compile_wasm(src)
+  else if target == "aarch64-apple-darwin" then compile(src)
+  else Err("error[E901] ju has no target " ++ target ++ "\n"))
+
+example targets_are_named
+  check build("riscv64-linux", Source { path: "m.ju", text: "module m\n" }) == Err("error[E901] ju has no target riscv64-linux\n")
+  check targets.all(t => build(t, Source { path: "m.ju", text: "module m\n" }).ok != None)

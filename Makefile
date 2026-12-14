@@ -34,14 +34,23 @@ build: current
 conformance: build
 	$(PYTHON) scripts/conformance.py $(JU0) tests/conformance
 
-# the compiler: its spec's examples, then each case it compiles, run natively; it emits arm64 macOS
-JU = spec/ju/compile.ju $(SPEC)/lexer.ju $(SPEC)/syntax.ju $(SPEC)/eval.ju $(SPEC)/explore.ju $(SPEC)/cli.ju $(LIB)
+# the compiler: each of its modules' examples, then each case it compiles, run as the target runs
+# it: natively on arm64 macOS, and as WebAssembly wherever node is
+JU = spec/ju/build.ju spec/ju/wasm.ju spec/ju/ir.ju spec/ju/compile.ju $(SPEC)/lexer.ju $(SPEC)/syntax.ju $(SPEC)/eval.ju $(SPEC)/explore.ju $(SPEC)/cli.ju $(LIB)
 ju: build
 	$(JU0) check $(JU)
+	$(JU0) check $(filter-out spec/ju/build.ju,$(JU))
+	$(JU0) check $(filter-out spec/ju/build.ju spec/ju/wasm.ju,$(JU))
+	$(JU0) check $(filter-out spec/ju/build.ju spec/ju/wasm.ju spec/ju/ir.ju,$(JU))
 ifeq ($(shell uname -sm),Darwin arm64)
-	$(PYTHON) scripts/ju_conformance.py $(abspath $(JU0)) tests/conformance
+	$(PYTHON) scripts/ju_conformance.py $(abspath $(JU0)) tests/conformance aarch64-apple-darwin
 else
-	@echo "ju conformance: skipped, ju emits arm64 macOS code only so far"
+	@echo "ju conformance on aarch64-apple-darwin: skipped on this host"
+endif
+ifneq ($(shell node --version 2>/dev/null),)
+	$(PYTHON) scripts/ju_conformance.py $(abspath $(JU0)) tests/conformance wasm32-wasi
+else
+	@echo "ju conformance on wasm32-wasi: skipped, no node"
 endif
 
 CASES ?= 300
