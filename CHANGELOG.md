@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+* Specs can state step properties, such as `n' >= n`, which ju0 checks after every action step and `ju0 explore` searches for, as error E422
+* `ju0 explore` shrinks a theorem's counterexample while it fails the same way, so it prints values such as `xs: [0, 0]` instead of the first ones drawn
+* `ju0 explore` also makes the arguments of a failing trace smaller, and shrinks inside records and constructors, so traces show values such as `Box { item: 0 }`
+* `ju0 explore` draws a module's own integer and string literals too, so traces reach its limits, such as `50` in `n < 50`, and values that fit its refined strings
+* `ju0 explore` lists the actions and queries no trace called, instead of passing without testing them
+* A tutorial, [Writing a spec](docs/tutorial.md), walks through a small spec from data and actions to examples, sessions and exploring for bugs; its specs are conformance cases, so its outputs stay true
+* The lexer and evaluator specs state theorems that `make self` samples: numbers and strings lex back, and division and the order of values agree with the meta language
+* New conformance cases, found by `make mutants`, cover `Set.remove`, consts that read state, `if` after `ensures`, `repeat` and `forall`, and lexing at the end of input
+
 ## 0.3.0
 
 * Records, enums and defs take type parameters, as in `record Box[T]` and `def unbox[T](b: Box[T]) -> T`; an applied type such as `Box[Nat]` checks fields and payloads at boundaries
