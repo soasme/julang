@@ -221,7 +221,7 @@ def emit_header(h: Header) -> Seq[TokenKind] =
 def emit(m: Module) -> Seq[TokenKind] = emit_header(m.header) ++ concat(m.items.map(i => emit_item(i))) ++ [TEnd]
 
 def emit_line(l: Line) -> Seq[TokenKind] =
-  (match l { LLet(n, e) => [kw("let"), TIdent(n), sym("=")] ++ emit_expr(e), LExpr(e) => emit_expr(e) }) ++ [TNewline, TEnd]
+  (match l { LLet(n, e) => [kw("let"), TIdent(n), sym("=")] ++ emit_expr(e), LExpr(e) => emit_expr(e), LAdvance(e) => [kw("advance")] ++ emit_expr(e) }) ++ [TNewline, TEnd]
 
 def valid_word(n: String) -> Bool = n.len > 0 && n.chars.all(c => is_alpha(c) || is_digit(c))
 
@@ -353,7 +353,7 @@ def wf_header(h: Header) -> Bool =
 def well_formed(m: Module) -> Bool = wf_header(m.header) && m.items.all(i => wf_item(i))
 
 def well_formed_line(l: Line) -> Bool =
-  match l { LLet(n, e) => lower(n) && wf_expr(e), LExpr(e) => wf_expr(e) }
+  match l { LLet(n, e) => lower(n) && wf_expr(e), LExpr(e) => wf_expr(e), LAdvance(e) => wf_expr(e) }
 
 def is_prefix(a: Seq[TokenKind], b: Seq[TokenKind]) -> Bool = a.len <= b.len && b.slice(0, a.len) == a
 
