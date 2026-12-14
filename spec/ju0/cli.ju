@@ -314,17 +314,23 @@ def drawn_trace(p: Program, s: Surface, n: Nat, seed: Nat, acc: Seq[Seq[String]]
 def drawn_traces(p: Program, s: Surface, n: Nat, seed: Nat, acc: Seq[Seq[Seq[String]]]) -> Seq[Seq[Seq[String]]] =
   if n == 0 then acc else match drawn_trace(p, s, 1 + roll(seed, gate_calls), next_seed(seed), []) { t => drawn_traces(p, s, n - 1, t.seed, acc ++ [t.calls]) }
 
-def gate_plan(ss: Seq[Source]) -> Result[Seq[Seq[Seq[String]]], CliOutput] =
+record Plan
+  traces: Seq[Seq[Seq[String]]]
+  wants: Seq[Seq[CliOutput]]
+
+def wanted(ss: Seq[Source], trace: Seq[Seq[String]], i: Nat, store: String, acc: Seq[CliOutput]) -> Seq[CliOutput] =
+  if i >= trace.len then acc else match exec_sources(ss, store, trace[i]) { e => wanted(ss, trace, i + 1, e.store, acc ++ [e.output]) }
+
+def planned(ss: Seq[Source], traces: Seq[Seq[Seq[String]]]) -> Plan = Plan { traces, wants: traces.map(t => wanted(ss, t, 0, "", [])) }
+
+def gate_plan(ss: Seq[Source]) -> Result[Plan, CliOutput] =
   match load_sources(ss) {
     Err(msg) => Err(CliOutput { exit_code: 2, stdout: "", stderr: msg }),
     Ok(p) => (match p.cli {
       None => Err(exec_sources(ss, "", []).output),
-      Some(s) => Ok(drawn_traces(p, s, gate_traces, 0, []))
+      Some(s) => Ok(planned(ss, drawn_traces(p, s, gate_traces, 0, [])))
     })
   }
-
-def wanted(ss: Seq[Source], trace: Seq[Seq[String]], i: Nat, store: String, acc: Seq[CliOutput]) -> Seq[CliOutput] =
-  if i >= trace.len then acc else match exec_sources(ss, store, trace[i]) { e => wanted(ss, trace, i + 1, e.store, acc ++ [e.output]) }
 
 def arg_text(a: String) -> String = if a != "" && a.chars.all(c => is_alpha(c) || is_digit(c) || c == "-") then a else quote(a)
 
@@ -340,9 +346,9 @@ def differing(trace: Seq[Seq[String]], want: Seq[CliOutput], got: Seq[CliOutput]
   else Some(Difference { calls: i + 1, text: join(trace.slice(0, i + 1).map(a => "  $ " ++ join_sep(a.map(x => arg_text(x)), " ") ++ "\n"))
     ++ "  want " ++ reply_text(want[i]) ++ "\n  got  " ++ (if i < got.len then reply_text(got[i]) else "nothing") ++ "\n" }))
 
-def gate_verdict(ss: Seq[Source], traces: Seq[Seq[Seq[String]]], got: Seq[Seq[CliOutput]]) -> CliOutput =
-  let found = flat(upto(0, traces.len).map(i => differing(traces[i], wanted(ss, traces[i], 0, "", []), got.get(i).get_or([]), 0).map(d => [d]).get_or([])))
-  let summary = "gate: traces " ++ nat_text(traces.len) ++ ", differ: " ++ nat_text(found.len) ++ "\n"
+def gate_verdict(plan: Plan, got: Seq[Seq[CliOutput]]) -> CliOutput =
+  let found = flat(upto(0, plan.traces.len).map(i => differing(plan.traces[i], plan.wants[i], got.get(i).get_or([]), 0).map(d => [d]).get_or([])))
+  let summary = "gate: traces " ++ nat_text(plan.traces.len) ++ ", differ: " ++ nat_text(found.len) ++ "\n"
   (if found.len == 0 then CliOutput { exit_code: 0, stdout: summary, stderr: "" }
   else CliOutput { exit_code: 1, stdout: "differs on\n" ++ found.filter(d => found.all(e => d.calls <= e.calls))[0].text ++ summary, stderr: "" })
 
@@ -765,7 +771,8 @@ const tally_src: String = lines([
   "def text(n: Nat) -> String = if n < 10 then \"0123456789\".chars[n] else text(n / 10) ++ \"0123456789\".chars[n % 10]",
   "surface cli tally",
   "  command \"add <n>\"",
-  "    let Some(k) = (if n == \"\" then None else digits(n.chars, 0, 0)) else None => exit 64 stderr \"not a number: \" ++ n ++ \"\\n\"",
+  "    let Some(k) = (if n == \"\" then None else digits(n.chars, 0, 0))",
+  "      else None => exit 64 stderr \"not a number: \" ++ n ++ \"\\n\"",
   "    call add(k)",
   "    on t => exit 0 stdout \"total \" ++ text(t) ++ \"\\n\"",
   "  command \"runs\"",
@@ -797,14 +804,13 @@ example surfaces_are_checked_before_they_run
   check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"go\"\n    call 300\n    on v => exit v\n"), "", ["go"]).output.stderr == "error[E425] exit code 300 is not in 0..255\n"
 
 example the_gate_compares_every_call_with_the_spec
-  let ss = one("tally.ju", tally_src)
-  let trace = [["add", "3"], ["runs"]]
-  check gate_verdict(ss, [trace], [[CliOutput { exit_code: 0, stdout: "total 3\n", stderr: "" }, CliOutput { exit_code: 1, stdout: "", stderr: "" }]]) == CliOutput { exit_code: 0, stdout: "gate: traces 1, differ: 0\n", stderr: "" }
-  check gate_verdict(ss, [trace], [[CliOutput { exit_code: 0, stdout: "total 3\n", stderr: "" }, CliOutput { exit_code: 0, stdout: "1", stderr: "" }]]).stdout == "differs on\n  $ add 3\n  $ runs\n  want exit 1, stdout \"\", stderr \"\"\n  got  exit 0, stdout \"1\", stderr \"\"\ngate: traces 1, differ: 1\n"
-  check gate_verdict(ss, [trace], []).exit_code == 1
+  let plan = planned(one("tally.ju", tally_src), [[["add", "3"], ["runs"]]])
+  check gate_verdict(plan, [[CliOutput { exit_code: 0, stdout: "total 3\n", stderr: "" }, CliOutput { exit_code: 1, stdout: "", stderr: "" }]]) == CliOutput { exit_code: 0, stdout: "gate: traces 1, differ: 0\n", stderr: "" }
+  check gate_verdict(plan, [[CliOutput { exit_code: 0, stdout: "total 3\n", stderr: "" }, CliOutput { exit_code: 0, stdout: "1", stderr: "" }]]).stdout == "differs on\n  $ add 3\n  $ runs\n  want exit 1, stdout \"\", stderr \"\"\n  got  exit 0, stdout \"1\", stderr \"\"\ngate: traces 1, differ: 1\n"
+  check gate_verdict(plan, []).exit_code == 1
 
 example the_gate_draws_calls_from_the_usages
-  let plan = gate_plan(one("tally.ju", tally_src)).unwrap()
+  let plan = gate_plan(one("tally.ju", tally_src)).unwrap().traces
   check plan.len == 100 && plan.all(t => t.len >= 1 && t.len <= 5)
   check plan.all(t => t.all(a => (a.len == 2 && a[0] == "add") || a == ["runs"] || a.len == 1))
   check plan.any(t => t.any(a => a == ["runs"])) && plan.any(t => t.any(a => a.len == 1 && a != ["runs"]))

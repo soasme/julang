@@ -3,57 +3,70 @@ module ju0.main
   edition 2027
   verify standard
 
-use ju0.cli.{Source, check_sources, run_session, exec_sources, gate_plan, gate_verdict, explore_sources, boundaries_sources, pin_sources, diff_sources, fmt_sources}
+use ju0.cli.{
+  Source,
+  check_sources,
+  run_session,
+  exec_sources,
+  gate_plan,
+  gate_verdict,
+  explore_sources,
+  boundaries_sources,
+  pin_sources,
+  diff_sources,
+  fmt_sources
+}
 
 uses fs: Fs, stdin: Stdin, proc: Proc
 
 surface cli ju0
   command "check <files...>"
-    let Ok(sources) = fs.read_sources(files) else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
+    let Ok(sources) = fs.read_sources(files)
+      else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
     call check_sources(sources)
     on out => exit out.exit_code stdout out.stdout stderr out.stderr
-
   command "run <files...>"
-    let Ok(sources) = fs.read_sources(files) else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
+    let Ok(sources) = fs.read_sources(files)
+      else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
     let input = stdin.read_all()
     call run_session(sources, input)
     on out => exit out.exit_code stdout out.stdout stderr out.stderr
-
   command "exec <files...> -- <args...>"
-    let Ok(sources) = fs.read_sources(files) else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
+    let Ok(sources) = fs.read_sources(files)
+      else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
     let done = exec_sources(sources, fs.read_or(".ju0-store", ""), args)
     call fs.write(".ju0-store", done.store)
     on _ => exit done.output.exit_code stdout done.output.stdout stderr done.output.stderr
-
   command "gate <files...> -- <program...>"
-    let Ok(sources) = fs.read_sources(files) else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
-    let Ok(traces) = gate_plan(sources) else Err(out) => exit out.exit_code stdout out.stdout stderr out.stderr
-    call proc.run_traces(fs.absolute(program), traces)
-    on got => exit gate_verdict(sources, traces, got).exit_code stdout gate_verdict(sources, traces, got).stdout
-
+    let Ok(sources) = fs.read_sources(files)
+      else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
+    let Ok(plan) = gate_plan(sources)
+      else Err(out) => exit out.exit_code stdout out.stdout stderr out.stderr
+    call proc.run_traces(fs.absolute(program), plan.traces)
+    on got => exit gate_verdict(plan, got).exit_code stdout gate_verdict(plan, got).stdout
   command "explore <files...>"
-    let Ok(sources) = fs.read_sources(files) else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
+    let Ok(sources) = fs.read_sources(files)
+      else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
     call explore_sources(sources)
     on out => exit out.exit_code stdout out.stdout stderr out.stderr
-
   command "boundaries <files...>"
-    let Ok(sources) = fs.read_sources(files) else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
+    let Ok(sources) = fs.read_sources(files)
+      else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
     call boundaries_sources(sources)
     on out => exit out.exit_code stdout out.stdout stderr out.stderr
-
   command "pin <files...>"
-    let Ok(sources) = fs.read_sources(files) else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
+    let Ok(sources) = fs.read_sources(files)
+      else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
     call pin_sources(sources)
     on out => exit out.exit_code stdout out.stdout stderr out.stderr
-
   command "fmt <file>"
-    let Ok(sources) = fs.read_sources([file]) else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
+    let Ok(sources) = fs.read_sources([file])
+      else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
     call fmt_sources(sources)
     on out => exit out.exit_code stdout out.stdout stderr out.stderr
-
   command "diff <old> <new> <deps...>"
-    let Ok(sources) = fs.read_sources([old, new] ++ deps) else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
+    let Ok(sources) = fs.read_sources([old, new] ++ deps)
+      else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
     call diff_sources(sources)
     on out => exit out.exit_code stdout out.stdout stderr out.stderr
-
   otherwise => exit 64 stderr "usage: ju0 check <file>... | ju0 run <file>... | ju0 exec <file>... -- <arg>... | ju0 gate <file>... -- <program>... | ju0 explore <file>... | ju0 boundaries <file>... | ju0 pin <file>... | ju0 diff <old> <new> <file>... | ju0 fmt <file>\n"

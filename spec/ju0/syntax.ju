@@ -224,7 +224,7 @@ def emit_reply(r: Reply) -> Seq[TokenKind] =
 def emit_on(a: OnArm) -> Seq[TokenKind] = emit_pattern(a.pattern) ++ [sym("=>")] ++ emit_reply(a.reply)
 
 def emit_command_let(l: CommandLet) -> Seq[TokenKind] =
-  line([kw("let")] ++ emit_pattern(l.pattern) ++ [sym("=")] ++ emit_expr(l.expr) ++ (match l.fallback { Some(a) => [kw("else")] ++ emit_on(a), None => [] }))
+  [kw("let")] ++ emit_pattern(l.pattern) ++ [sym("=")] ++ emit_expr(l.expr) ++ (match l.fallback { Some(a) => block([line([kw("else")] ++ emit_on(a))]), None => [TNewline] })
 
 def emit_command(c: Command) -> Seq[TokenKind] =
   [kw("command"), TStr(c.usage)] ++ block(c.lets.map(l => emit_command_let(l)) ++ [line([TIdent("call")] ++ emit_expr(c.call))] ++ c.arms.map(a => line([TIdent("on")] ++ emit_on(a))))
@@ -370,7 +370,7 @@ def wf_reply(r: Reply) -> Bool = wf_expr(r.exit) && r.stdout.all(e => wf_expr(e)
 def wf_on(a: OnArm) -> Bool = wf_pattern(a.pattern) && wf_reply(a.reply)
 
 def wf_command(c: Command) -> Bool =
-  (c.lets.all(l => wf_pattern(l.pattern) && wf_expr(l.expr) && l.fallback.all(a => prec(l.expr) >= 2 && wf_on(a)))
+  (c.lets.all(l => wf_pattern(l.pattern) && wf_expr(l.expr) && l.fallback.all(a => wf_on(a)))
     && wf_expr(c.call) && c.arms.len >= 1 && c.arms.all(a => wf_on(a)))
 
 def wf_item(i: Item) -> Bool =
@@ -675,10 +675,11 @@ def p_command_lets(ts: Seq[Token], c: Cursor, acc: Seq[CommandLet]) -> Parsed[Se
 def p_command_let(ts: Seq[Token], c: Cursor) -> Parsed[CommandLet] =
   let p = p_pattern(ts, c)
   let e = p_expr(ts, expect(ts, p.next, sym("=")), true)
-  let guarded = peek(ts, e.next) == kw("else")
-  let a = p_on(ts, forward(e.next, 1))
-  (if guarded then Parsed { value: CommandLet { pattern: p.value, expr: e.value, fallback: Some(a.value) }, next: expect(ts, a.next, TNewline) }
-  else Parsed { value: CommandLet { pattern: p.value, expr: e.value, fallback: None }, next: expect(ts, e.next, TNewline) })
+  let next = expect(ts, e.next, TNewline)
+  let guarded = peek(ts, next) == TIndent
+  let a = p_on(ts, expect(ts, forward(next, 1), kw("else")))
+  (if guarded then Parsed { value: CommandLet { pattern: p.value, expr: e.value, fallback: Some(a.value) }, next: expect(ts, expect(ts, a.next, TNewline), TDedent) }
+  else Parsed { value: CommandLet { pattern: p.value, expr: e.value, fallback: None }, next })
 
 def p_ons(ts: Seq[Token], c: Cursor, acc: Seq[OnArm]) -> Parsed[Seq[OnArm]] =
   let a = p_on(ts, expect(ts, c, TIdent("on")))
@@ -1097,7 +1098,7 @@ const int_type: TypeRef = TypeRef { name: "Int", args: [] }
 
 const bool_type: TypeRef = TypeRef { name: "Bool", args: [] }
 
-const every_form_src: String = "module m\n  owners ju_core\n  edition 2027\n  verify standard\ntype Small = Int where self < 10\nrecord R\n  a: Int\n  invariant pos: a > 0\nenum E { A, B(Int, Seq[Int]) }\nconst k: Bool = [1].all(x => x > 0) && {}.all((a, b) => a == b)\ndef f(r: R) -> Int =\n  let y = r.a\n  match B(y, [y]) { A => 0, B(z, _) => (if z > 0 then z else -z) }\nstate volatile\n  n: Nat = 0\naction inc(by: Nat) -> Nat\n  let m = n + by\n  when m < 10 =>\n    n' = m\n    m\n  otherwise => n\nquery get() -> Nat\n  otherwise => n\ninvariant small: n < 10\nexample e\n  check f(R { a: 1 }) == 1 && !(1 !in {1, 2}) ==> {}.len == 0\n  repeat 2\n    let s = R { ..R { a: 1 }, a: 2 }\nuse a.b.{x, Y}\nuse a.c\ndef g(x: Int) -> Int\n  ensures exists y: Int: y > x\nrecord Pair[T, U]\n  a: T\n  b: U\nenum Tree[T] { Leaf, Node(T, Seq[Tree[T]]) }\ndef swap[T, U](p: Pair[T, U]) -> Pair[U, T] = Pair { a: p.b, b: p.a }\ndef same[T](x: T) -> T\n  ensures result == x\ntheorem t:\n  forall z: Seq[Int], n: Nat: z.len >= 0\nstep property up:\n  n' >= n\ndef later(x: Int) -> Int = ?decide\nuses clock: Clock, rng: Rng\nexample waits\n  advance 2\n  check true\nsurface cli tool\n  command \"add <n>\"\n    let Some(k) = nat_of(n) else None => exit 64 stderr \"bad n\\n\"\n    call add(k)\n    on t => exit 0 stdout show(t)\n  otherwise => exit 64\n"
+const every_form_src: String = "module m\n  owners ju_core\n  edition 2027\n  verify standard\ntype Small = Int where self < 10\nrecord R\n  a: Int\n  invariant pos: a > 0\nenum E { A, B(Int, Seq[Int]) }\nconst k: Bool = [1].all(x => x > 0) && {}.all((a, b) => a == b)\ndef f(r: R) -> Int =\n  let y = r.a\n  match B(y, [y]) { A => 0, B(z, _) => (if z > 0 then z else -z) }\nstate volatile\n  n: Nat = 0\naction inc(by: Nat) -> Nat\n  let m = n + by\n  when m < 10 =>\n    n' = m\n    m\n  otherwise => n\nquery get() -> Nat\n  otherwise => n\ninvariant small: n < 10\nexample e\n  check f(R { a: 1 }) == 1 && !(1 !in {1, 2}) ==> {}.len == 0\n  repeat 2\n    let s = R { ..R { a: 1 }, a: 2 }\nuse a.b.{x, Y}\nuse a.c\ndef g(x: Int) -> Int\n  ensures exists y: Int: y > x\nrecord Pair[T, U]\n  a: T\n  b: U\nenum Tree[T] { Leaf, Node(T, Seq[Tree[T]]) }\ndef swap[T, U](p: Pair[T, U]) -> Pair[U, T] = Pair { a: p.b, b: p.a }\ndef same[T](x: T) -> T\n  ensures result == x\ntheorem t:\n  forall z: Seq[Int], n: Nat: z.len >= 0\nstep property up:\n  n' >= n\ndef later(x: Int) -> Int = ?decide\nuses clock: Clock, rng: Rng\nexample waits\n  advance 2\n  check true\nsurface cli tool\n  command \"add <n>\"\n    let Some(k) = nat_of(n)\n      else None => exit 64 stderr \"bad n\\n\"\n    call add(k)\n    on t => exit 0 stdout show(t)\n  otherwise => exit 64\n"
 
 example surfaces_parse
   check items_of("module m\nsurface cli t\n  command \"get <k>\"\n    let x = k\n    call get(x)\n    on Some(v) => exit 0 stdout v\n    on None => exit 1 stderr \"none\"\n") == [ISurface("t", [Command { usage: "get <k>", lets: [CommandLet { pattern: PBind("x"), expr: EVar("k"), fallback: None }], call: ECall(EVar("get"), [Arg { name: None, value: EVar("x") }]), arms: [OnArm { pattern: PCtor("Some", [PBind("v")]), reply: Reply { exit: EInt(0), stdout: Some(EVar("v")), stderr: None } }, OnArm { pattern: PCtor("None", []), reply: Reply { exit: EInt(1), stdout: None, stderr: Some(EStr("none")) } }] }], None)]

@@ -56,7 +56,8 @@ A `surface cli` is the spec of a command-line program, run once per call:
 ```ju
 surface cli tally
   command "add <n>"
-    let Some(k) = digits(n) else None => exit 64 stderr "not a number: " ++ n ++ "\n"
+    let Some(k) = digits(n)
+      else None => exit 64 stderr "not a number: " ++ n ++ "\n"
     call add(k)
     on t => exit 0 stdout "total " ++ text(t) ++ "\n"
   command "runs"
@@ -66,7 +67,7 @@ surface cli tally
 ```
 
 - The first command whose usage fits the arguments runs. A usage is words separated by single spaces: the first is the command's name, a word like `add` must be given as it is, `<n>` binds one argument as a `String`, and `<ns...>` binds one or more as a `Seq[String]`, up to the next plain word. A usage that doesn't follow these rules is error E316.
-- A command's `let`s run in order. `let P = e` binds the names in pattern `P`. When the value doesn't fit `P`, the arm after `else` replies instead; with no arm that fits, it is error E409.
+- A command's `let`s run in order. `let P = e` binds the names in pattern `P`. When the value doesn't fit `P`, the arm after `else`, on its own indented line, replies instead; with no arm that fits, it is error E409.
 - `call e` evaluates `e`, which may call actions, and the first `on` arm whose pattern fits its value replies.
 - A reply is `exit e`, then optionally `stdout e` and `stderr e`: an exit code in 0..255 (error E425 otherwise) and the exact text of each stream.
 - When no command fits, the `otherwise` reply runs, or, without one, exit 64 with the usage of every command on stderr.
