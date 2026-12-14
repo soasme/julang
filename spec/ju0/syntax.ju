@@ -887,7 +887,7 @@ def is_ident(k: TokenKind) -> Bool = match k { TIdent(_) => true, _ => false }
 
 def glued(a: TokenKind, b: TokenKind) -> Bool =
   ([TSym(")"), TSym("]"), TSym(","), TSym("."), TSym(":")].contains(b)
-  || [TSym("("), TSym("["), TSym("."), TSym("..")].contains(a)
+  || [TSym("("), TSym("["), TSym("."), TSym(".."), TSym("!")].contains(a)
   || ((b == TSym("(") || b == TSym("[")) && (is_ident(a) || a == TSym(")") || a == TSym("]"))))
 
 def render_from(ks: Seq[TokenKind], i: Nat) -> String =

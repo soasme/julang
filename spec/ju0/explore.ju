@@ -4,7 +4,7 @@ module ju0.explore
   verify standard
 
 use ju0.lexer.{Token, TokenKind, Pos, join_sep, lex}
-use ju0.syntax.{TypeRef, Variant, FieldDecl, NamedExpr, Param, Expr, Item, Module, Header, parse, emit_item, emit_header, render_tokens, sym}
+use ju0.syntax.{TypeRef, Variant, FieldDecl, NamedExpr, Param, Expr, Item, Module, Header, parse, emit_item, emit_header, emit_expr, render_tokens, sym, kw}
 use ju0.eval.{Program, Value, flat, item_label, run_check, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all, subst, erase, construct}
 
 const traces: Nat = 100
@@ -371,16 +371,27 @@ def reparsed(h: Header, ks: Seq[TokenKind]) -> Option[Item] =
 
 def boundaries(ms: Seq[Module]) -> Seq[Boundary] =
   let base = outcomes(ms)
-  flat(upto(ms[0].items.len, []).filter(j => !tested(ms[0].items[j])).map(j => item_boundaries(ms, base, j)))
+  flat(upto(ms[0].items.len, []).filter(j => !tested(ms[0].items[j])).map(j => item_boundaries(ms, base, j) ++ guard_boundaries(ms, base, j)))
+
+def with_item(ms: Seq[Module], j: Nat, i: Item) -> Seq[Module] =
+  [Module { ..ms[0], items: ms[0].items.slice(0, j) ++ [i] ++ ms[0].items.slice(j + 1, ms[0].items.len) }] ++ ms.slice(1, ms.len)
 
 def item_boundaries(ms: Seq[Module], base: Option[Seq[Outcome]], j: Nat) -> Seq[Boundary] =
   let ks = emit_item(ms[0].items[j])
   flat(upto(ks.len, []).map(k => match flip(ks[k]) { Some(t) => [boundary_at(ms, base, j, ks, k, ks.slice(0, k) ++ [t] ++ ks.slice(k + 1, ks.len))], None => [] }))
 
 def boundary_at(ms: Seq[Module], base: Option[Seq[Outcome]], j: Nat, ks: Seq[TokenKind], k: Nat, flipped: Seq[TokenKind]) -> Boundary =
-  let m = ms[0]
-  let same = (match reparsed(m.header, flipped) { Some(i) => outcomes([Module { ..m, items: m.items.slice(0, j) ++ [i] ++ m.items.slice(j + 1, m.items.len) }] ++ ms.slice(1, ms.len)) == base, None => false })
-  Boundary { item: item_label(m.items[j]), was: comparison(ks, k), now: comparison(flipped, k), pinned: !same }
+  let same = (match reparsed(ms[0].header, flipped) { Some(i) => outcomes(with_item(ms, j, i)) == base, None => false })
+  Boundary { item: item_label(ms[0].items[j]), was: comparison(ks, k), now: comparison(flipped, k), pinned: !same }
+
+def guard_boundaries(ms: Seq[Module], base: Option[Seq[Outcome]], j: Nat) -> Seq[Boundary] =
+  match ms[0].items[j] {
+    IOp(k, n, ps, t, lets, arms) => flat(upto(arms.len, []).map(a => match arms[a].guard {
+      Some(g) => [Boundary { item: item_label(ms[0].items[j]), was: render_tokens([kw("when")] ++ emit_expr(g)), now: "left out", pinned: outcomes(with_item(ms, j, IOp(k, n, ps, t, lets, arms.slice(0, a) ++ arms.slice(a + 1, arms.len)))) != base }],
+      None => []
+    })),
+    _ => []
+  }
 
 example guarded_actions_keep_invariants
   check explored(guarded_src) == Traced { found: None, traces: 100, uncalled: [] }
@@ -420,6 +431,7 @@ const stops_src: String = "module m\nstate volatile\n  n: Nat = 0\naction inc() 
 example examples_pin_boundaries
   check boundaries([parse(lex(stops_src).unwrap()).unwrap()]) == [
     Boundary { item: "action inc", was: "n >= 2", now: "n > 2", pinned: true },
+    Boundary { item: "action inc", was: "when n >= 2", now: "left out", pinned: true },
     Boundary { item: "query big", was: "n > 5", now: "n >= 5", pinned: false }
   ]
 

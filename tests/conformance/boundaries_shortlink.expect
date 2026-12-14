@@ -13,4 +13,12 @@ unpinned in def live: now < e
   could be: now <= e
 unpinned in action shorten: d > max_ttl
   could be: d >= max_ttl
-boundaries: 7, unpinned: 6
+unpinned in action shorten: when url in blocklist
+  could be: left out
+unpinned in action shorten: when ttl.any(d => d == 0 || d > max_ttl)
+  could be: left out
+unpinned in action shorten: when code in links
+  could be: left out
+unpinned in query resolve: when code !in links
+  could be: left out
+boundaries: 13, unpinned: 10

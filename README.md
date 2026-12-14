@@ -47,10 +47,10 @@ unpinned in action inc: n + by > 10
   could be: n + by >= 10
 unpinned in invariant small: n <= 10
   could be: n < 10
-boundaries: 2, unpinned: 2
+boundaries: 3, unpinned: 2
 ```
 
-`check` runs the examples, `explore` searches random traces for a broken invariant, and `boundaries` lists the comparisons no example decides.
+`check` runs the examples, `explore` searches random traces for a broken invariant, and `boundaries` lists the comparisons and guards no example decides.
 
 [Writing a spec](docs/tutorial.md) walks through a small spec, from data to finding a bug no example covers.
 

@@ -132,7 +132,7 @@ The random choices come from a fixed seed, so every run, and every implementatio
 
 ## Asking which boundaries the examples decide
 
-Each comparison in a spec is a decision: is a cart with 3 lines full, or one with 4? `ju0 boundaries` flips every `<`, `<=`, `>` and `>=` between strict and not, and lists the ones no example notices:
+Each comparison and guard in a spec is a decision: is a cart with 3 lines full, or one with 4? `ju0 boundaries` flips every `<`, `<=`, `>` and `>=` between strict and not, leaves out each guarded arm, and lists the changes no example notices:
 
 ```
 $ ju0 boundaries cart.ju
@@ -140,11 +140,13 @@ unpinned in type Qty: self <= 10
   could be: self < 10
 unpinned in action add: lines.len >= 3
   could be: lines.len > 3
+unpinned in action add: when lines.len >= 3
+  could be: left out
 unpinned in invariant small: total() <= 30
   could be: total() < 30
 unpinned in step property lines_only_grow: lines'.len >= lines.len
   could be: lines'.len > lines.len
-boundaries: 4, unpinned: 4
+boundaries: 5, unpinned: 5
 ```
 
 An example at a boundary pins it. One that adds a fourth line and checks that the cart still has 3 pins the guard of `add`.

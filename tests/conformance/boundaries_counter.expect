@@ -5,4 +5,4 @@ unpinned in action inc: n + by > 10
   could be: n + by >= 10
 unpinned in invariant small: n <= 10
   could be: n < 10
-boundaries: 2, unpinned: 2
+boundaries: 3, unpinned: 2
