@@ -1,0 +1,9 @@
+$ ju0 gate tally.ju -- python3 tally_entry.py --keep-runs
+exit 1
+--- stdout
+differs on
+  $ add 1
+  $ runs
+  want exit 1, stdout "", stderr ""
+  got  exit 0, stdout "1", stderr ""
+gate: traces 100, differ: 17

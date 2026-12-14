@@ -9,7 +9,8 @@ A case names one or more commands, each with the exit code and the exact output 
     --- stderr
 
 Sections left out must be empty. Each case runs in a fresh copy of the cases' directory, and its
-commands run there in order, so a command sees the files the ones before it wrote.
+commands run there in order, so a command sees the files the ones before it wrote. The word
+`python3` in a command stands for the Python running the cases.
 
     python3 scripts/conformance.py <ju0> <dir>
 """
@@ -26,7 +27,7 @@ def parse(text):
     commands = []
     for line in text.splitlines():
         if line.startswith("$ "):
-            words = shlex.split(line.removeprefix("$ "))
+            words = [sys.executable if w == "python3" else w for w in shlex.split(line.removeprefix("$ "))]
             stdin = None
             if "<" in words:
                 stdin = words[words.index("<") + 1]

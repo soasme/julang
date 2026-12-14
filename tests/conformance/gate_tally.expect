@@ -1,0 +1,4 @@
+$ ju0 gate tally.ju -- python3 tally_entry.py
+exit 0
+--- stdout
+gate: traces 100, differ: 0
