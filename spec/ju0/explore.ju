@@ -5,7 +5,7 @@ module ju0.explore
 
 use ju0.lexer.{join_sep, lex}
 use ju0.syntax.{TypeRef, Variant, FieldDecl, NamedExpr, Param, Expr, parse}
-use ju0.eval.{Program, Value, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all, subst}
+use ju0.eval.{Program, Value, Entry, FieldValue, Args, TypeInfo, OpInfo, Check, Ctx, Out, EvalError, Outcome, load, bind_params, run_op, coerce, build_record, set_from, map_put, type_home, show, error_message, error_code, eval, bind_all, subst, erase, construct}
 
 const traces: Nat = 100
 
@@ -182,10 +182,24 @@ def replay(p: Program, calls: Seq[Call], st: Map[String, Value], done: Seq[Call]
 def without(xs: Seq[Call], i: Nat) -> Seq[Call] = xs.slice(0, i) ++ xs.slice(i + 1, xs.len)
 
 def shrink(p: Program, f: Found, i: Nat) -> Found =
-  if i >= f.calls.len then f else shrink_on(p, f, i, replay(p, without(f.calls, i), p.initial, []))
+  if i >= f.calls.len then narrow(p, f, 0, 0) else shrink_on(p, f, i, replay(p, without(f.calls, i), p.initial, []))
 
 def shrink_on(p: Program, f: Found, i: Nat, shorter: Option[Found]) -> Found =
   if shorter.any(g => g.error == f.error) then shrink(p, shorter.unwrap(), 0) else shrink(p, f, i + 1)
+
+def with_arg(cs: Seq[Call], j: Nat, k: Nat, v: Value) -> Seq[Call] =
+  cs.slice(0, j) ++ [Call { op: cs[j].op, args: with_value(cs[j].args, k, v) }] ++ cs.slice(j + 1, cs.len)
+
+def narrow(p: Program, f: Found, j: Nat, k: Nat) -> Found =
+  (if j >= f.calls.len then f
+  else if k >= f.calls[j].args.len then narrow(p, f, j + 1, 0)
+  else narrow_to(p, f, j, k, smaller(p, f.calls[j].args[k].value).filter(v => coerce(p, op_of(p, f.calls[j].op).params[k].ty, v).is_ok)))
+
+def narrow_to(p: Program, f: Found, j: Nat, k: Nat, vs: Seq[Value]) -> Found =
+  if vs.len == 0 then narrow(p, f, j, k + 1) else narrow_on(p, f, j, k, vs, replay(p, with_arg(f.calls, j, k, vs[0]), p.initial, []))
+
+def narrow_on(p: Program, f: Found, j: Nat, k: Nat, vs: Seq[Value], g: Option[Found]) -> Found =
+  if g.any(x => x.error == f.error) then shrink(p, g.unwrap(), 0) else narrow_to(p, f, j, k, vs.slice(1, vs.len))
 
 def explore(p: Program) -> Traced = search(p, p.ops.keys.to_seq, 0, 1)
 
@@ -226,25 +240,44 @@ def magnitude(n: Int) -> Int = if n < 0 then -n else n
 def dropped[T](xs: Seq[T], i: Nat, acc: Seq[Seq[T]]) -> Seq[Seq[T]] =
   if i >= xs.len then acc else dropped(xs, i + 1, acc ++ [xs.slice(0, i) ++ xs.slice(i + 1, xs.len)])
 
-def smaller(v: Value) -> Seq[Value] =
+def smaller(p: Program, v: Value) -> Seq[Value] =
   match v {
     VInt(n) => ints.filter(m => magnitude(m) < magnitude(n)).map(m => VInt(m)),
     VStr(s) => strings.slice(0, strings.index_of(s).get_or(0)).map(t => VStr(t)),
     VBool(true) => [VBool(false)],
-    VSeq(xs) => (dropped(xs, 0, []) ++ replaced(xs, 0, [])).map(ys => VSeq(ys)),
-    VSet(xs) => (dropped(xs, 0, []) ++ replaced(xs, 0, [])).map(ys => VSet(set_from(ys))),
+    VSeq(xs) => (dropped(xs, 0, []) ++ replaced(p, xs, 0, [])).map(ys => VSeq(ys)),
+    VSet(xs) => (dropped(xs, 0, []) ++ replaced(p, xs, 0, [])).map(ys => VSet(set_from(ys))),
     VMap(es) => dropped(es, 0, []).map(ys => VMap(ys)),
+    VRecord(n, fs) => rebuilt(p, n, replaced(p, fs.map(f => f.value), 0, []), 0, []),
+    VCtor(o, _, n, xs) => constructed(type_home(p, o), n, replaced(p, xs, 0, []), 0, []),
     _ => []
   }
 
-def replaced(xs: Seq[Value], i: Nat, acc: Seq[Seq[Value]]) -> Seq[Seq[Value]] =
-  if i >= xs.len then acc else replaced(xs, i + 1, acc ++ smaller(xs[i]).map(y => xs.slice(0, i) ++ [y] ++ xs.slice(i + 1, xs.len)))
+def rebuilt(p: Program, n: String, yss: Seq[Seq[Value]], i: Nat, acc: Seq[Value]) -> Seq[Value] =
+  (if i >= yss.len then acc
+  else match type_home(p, n).types.get(n) {
+    Some(RecordType(tps, decls, invs)) => (match build_record(type_home(p, n), n, decls.map(f => FieldDecl { name: f.name, ty: erase(tps, f.ty) }), invs, [], fields_of(decls, yss[i], 0, [])) {
+      Ok(v) => rebuilt(p, n, yss, i + 1, acc ++ [v]),
+      Err(_) => rebuilt(p, n, yss, i + 1, acc)
+    }),
+    _ => acc
+  })
+
+def constructed(p: Program, n: String, yss: Seq[Seq[Value]], i: Nat, acc: Seq[Value]) -> Seq[Value] =
+  (if i >= yss.len then acc
+  else match construct(p, n, p.ctors.get(n).unwrap(), yss[i]) {
+    Ok(v) => constructed(p, n, yss, i + 1, acc ++ [v]),
+    Err(_) => constructed(p, n, yss, i + 1, acc)
+  })
+
+def replaced(p: Program, xs: Seq[Value], i: Nat, acc: Seq[Seq[Value]]) -> Seq[Seq[Value]] =
+  if i >= xs.len then acc else replaced(p, xs, i + 1, acc ++ smaller(p, xs[i]).map(y => xs.slice(0, i) ++ [y] ++ xs.slice(i + 1, xs.len)))
 
 def with_value(w: Seq[FieldValue], i: Nat, v: Value) -> Seq[FieldValue] =
   w.slice(0, i) ++ [FieldValue { name: w[i].name, value: v }] ++ w.slice(i + 1, w.len)
 
 def minimize_at(p: Program, n: String, ps: Seq[Param], b: Expr, t: Tried, i: Nat) -> Tried =
-  if i >= t.witness.len then t else minimize_to(p, n, ps, b, t, i, smaller(t.witness[i].value).filter(v => coerce(p, ps[i].ty, v).is_ok))
+  if i >= t.witness.len then t else minimize_to(p, n, ps, b, t, i, smaller(p, t.witness[i].value).filter(v => coerce(p, ps[i].ty, v).is_ok))
 
 def minimize_to(p: Program, n: String, ps: Seq[Param], b: Expr, t: Tried, i: Nat, vs: Seq[Value]) -> Tried =
   if vs.len == 0 then minimize_at(p, n, ps, b, t, i + 1) else minimize_on(p, n, ps, b, t, i, vs, verdict(p, n, b, with_value(t.witness, i, vs[0])))
