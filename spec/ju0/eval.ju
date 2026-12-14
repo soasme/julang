@@ -217,7 +217,7 @@ def show(v: Value) -> String =
     VFun(_) => "<function>"
   }
 
-def flat(xss: Seq[Seq[String]]) -> Seq[String] =
+def flat[T](xss: Seq[Seq[T]]) -> Seq[T] =
   if xss.len == 0 then [] else xss[0] ++ flat(xss.slice(1, xss.len))
 
 def first_duplicate(xs: Seq[String]) -> Option[String] = dup_from(xs, 0)
@@ -382,7 +382,7 @@ def static_error(m: Module, im: Imported) -> Option[StaticError] =
   let types = builtin_types ++ flat(m.items.map(i => type_names(i))) ++ im.types
   let ctors = ["None", "Some", "Ok", "Err"] ++ flat(m.items.map(i => ctor_names(i))) ++ im.ctors
   let values = flat(m.items.map(i => value_names(i))) ++ im.values
-  let uses = flat_uses(m.items.map(i => item_uses(i)))
+  let uses = flat(m.items.map(i => item_uses(i)))
   first_some([
     first_duplicate(types).map(n => DuplicateName(n)),
     first_duplicate(ctors).map(n => DuplicateName(n)),
@@ -394,9 +394,6 @@ def static_error(m: Module, im: Imported) -> Option[StaticError] =
     first_some(uses.map(u => name_error(ctors ++ values, u))),
     first_some(uses.map(u => effect_error(m, u)))
   ])
-
-def flat_uses(xss: Seq[Seq[Uses]]) -> Seq[Uses] =
-  if xss.len == 0 then [] else xss[0] ++ flat_uses(xss.slice(1, xss.len))
 
 def add_ctors(cs: Map[String, CtorInfo], owner: String, tps: Seq[String], vs: Seq[Variant], i: Nat) -> Map[String, CtorInfo] =
   (if i >= vs.len then cs
@@ -441,11 +438,8 @@ record LoadError
 
 def module_name(m: Module) -> String = join_sep(m.header.path, ".")
 
-def flat_imports(xss: Seq[Seq[ImportName]]) -> Seq[ImportName] =
-  if xss.len == 0 then [] else xss[0] ++ flat_imports(xss.slice(1, xss.len))
-
 def import_names(m: Module) -> Seq[ImportName] =
-  flat_imports(m.items.map(i => match i { IUse(path, ns) => ns.map(n => ImportName { name: n, home: join_sep(path, ".") }), _ => [] }))
+  flat(m.items.map(i => match i { IUse(path, ns) => ns.map(n => ImportName { name: n, home: join_sep(path, ".") }), _ => [] }))
 
 def used_modules(m: Module) -> Seq[String] = flat(m.items.map(i => match i { IUse(path, _) => [join_sep(path, ".")], _ => [] }))
 
@@ -466,7 +460,7 @@ def type_arities(xs: Seq[ImportName], done: Map[String, Program], i: Nat, acc: M
 
 def imported(m: Module, done: Map[String, Program]) -> Imported =
   let ns = import_names(m)
-  let ctors = flat_imports(ns.map(x => enum_ctors(done.get(x.home).unwrap(), x.name).map(c => ImportName { name: c, home: x.home })))
+  let ctors = flat(ns.map(x => enum_ctors(done.get(x.home).unwrap(), x.name).map(c => ImportName { name: c, home: x.home })))
   Imported {
     types: ns.filter(x => x.name in done.get(x.home).unwrap().types).map(x => x.name),
     arities: type_arities(ns.filter(x => x.name in done.get(x.home).unwrap().types), done, 0, builtin_arities),
