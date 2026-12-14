@@ -18,10 +18,10 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SPECS = ([ROOT / f"spec/ju/{n}.ju" for n in ["build", "elf", "x86", "wasm", "ir", "compile"]]
+SPECS = ([ROOT / f"spec/ju/{n}.ju" for n in ["build", "elf", "image", "arm64", "x86", "machine", "wasm", "ir", "compile"]]
          + [ROOT / f"spec/ju0/{n}.ju" for n in ["lexer", "syntax", "eval", "explore", "cli"]]
          + [ROOT / f"std/{n}.ju" for n in ["text", "seq"]])
-TARGETS = ["aarch64-apple-darwin", "wasm32-wasi", "x86_64-unknown-linux-gnu"]
+TARGETS = ["aarch64-apple-darwin", "wasm32-wasi", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 WASI = ["node", "--no-warnings", "--stack-size=7000", str(ROOT / "scripts/wasi.mjs")]
 
 
@@ -32,10 +32,11 @@ def quote(s):
 def compiled(ju0, path, text, target="aarch64-apple-darwin"):
     """What the compiler spec makes of a file for a target, or None and the error ju reports."""
     line = f'build({quote(target)}, Source {{ path: {quote(path)}, text: {quote(text)} }})\n'
-    run = subprocess.run([ju0, "run", *map(str, SPECS)], input=line, capture_output=True, text=True)
-    m = re.fullmatch(r'= (Ok|Err)\("(.*)"\)\n', run.stdout, re.S)
+    run = subprocess.run([ju0, "run", *map(str, SPECS)], input=line.encode(), capture_output=True)
+    out = run.stdout.decode()
+    m = re.fullmatch(r'= (Ok|Err)\("(.*)"\)\n', out, re.S)
     if not m:
-        sys.exit(f"ju: unexpected answer from the compiler spec: {run.stdout}{run.stderr}")
+        sys.exit(f"ju: unexpected answer from the compiler spec: {out}{run.stderr.decode()}")
     result = codecs.decode(m.group(2), "unicode_escape").encode("latin-1").decode("utf-8")
     return (result, "") if m.group(1) == "Ok" else (None, result)
 
@@ -55,7 +56,7 @@ def write(made, out, target):
 
 
 def build(ju0, path, out, target):
-    made, error = compiled(ju0, path, pathlib.Path(path).read_text(), target)
+    made, error = compiled(ju0, path, pathlib.Path(path).read_text(newline=""), target)
     if made is None:
         sys.stderr.write(error)
         sys.exit(2)

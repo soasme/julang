@@ -4,7 +4,7 @@ fail to build with the same error. A case ju can't compile yet is counted, not f
 
     python3 scripts/ju_conformance.py <ju0> <dir> <target> [runner...]
 
-A runner, such as `docker run --rm --platform linux/amd64 -v /var/folders:/var/folders alpine`,
+A runner, such as `docker run -q --rm --platform linux/amd64 -v /var/folders:/var/folders alpine`,
 runs each program, for a target the host can't run itself.
 """
 
@@ -25,7 +25,7 @@ def main(ju0, cases, target, runner):
             args, stdin, want = parse(case.read_text())
             if args[:1] != ["check"] or len(args) != 2 or stdin or not (case.parent / args[1]).exists():
                 continue
-            made, error = compiled(ju0, args[1], (case.parent / args[1]).read_text(), target)
+            made, error = compiled(ju0, args[1], (case.parent / args[1]).read_text(newline=""), target)
             if made is None and "ju can't compile" in error:
                 later.append(case.stem)
                 continue
