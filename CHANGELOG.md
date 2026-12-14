@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0
+
+* Records, enums and defs take type parameters, as in `record Box[T]` and `def unbox[T](b: Box[T]) -> T`; an applied type such as `Box[Nat]` checks fields and payloads at boundaries
+* The ju0 spec uses its own generics: one `Parsed[T]` record replaces 25 parse results
+* `ju0 explore` tests each theorem on 100 draws for the `forall`s it starts with, and prints the first counterexample with its values
+* A name that refers to nothing, or a pattern that names no constructor, is refused when the spec loads with error E315
+* An action that calls another action is refused when the spec loads with error E314
+* At most 10000 calls to defs and queries may be in progress at once, and one more is error E421, so every example, session line and explored call ends
+* The differential and mutation tests take their seed from the cache key
+* New conformance cases, found by `make mutants`, pin operators, patterns, boundaries, rendering, comments and usage errors
+* The ju0 docs list the built-in methods and the checks made when a spec loads
+
 ## 0.2.0
 
 * ju0 links modules: `use` brings in the types, consts and defs of other files given on the command line, and every error names its file
