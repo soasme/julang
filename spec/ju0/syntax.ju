@@ -890,10 +890,15 @@ def glued(a: TokenKind, b: TokenKind) -> Bool =
   || [TSym("("), TSym("["), TSym("."), TSym(".."), TSym("!")].contains(a)
   || ((b == TSym("(") || b == TSym("[")) && (is_ident(a) || a == TSym(")") || a == TSym("]"))))
 
+def ends_operand(k: TokenKind) -> Bool =
+  match k { TSym(s) => [")", "]", "}"].contains(s), TKw(w) => w == "true" || w == "false", TIdent(_) => true, TInt(_) => true, TStr(_) => true, THole(_) => true, _ => false }
+
+def prefix_minus(ks: Seq[TokenKind], j: Nat) -> Bool = ks[j] == TSym("-") && (j == 0 || !ends_operand(ks[j - 1]))
+
 def render_from(ks: Seq[TokenKind], i: Nat) -> String =
   (if i >= ks.len then ""
   else if i == 0 then token_text(ks[0]) ++ render_from(ks, 1)
-  else (if glued(ks[i - 1], ks[i]) then "" else " ") ++ token_text(ks[i]) ++ render_from(ks, i + 1))
+  else (if glued(ks[i - 1], ks[i]) || prefix_minus(ks, i - 1) then "" else " ") ++ token_text(ks[i]) ++ render_from(ks, i + 1))
 
 def render_tokens(ks: Seq[TokenKind]) -> String = render_from(ks, 0)
 
@@ -956,6 +961,8 @@ example trailing_operator_is_an_error
 
 example rendering_spaces_tokens
   check render_tokens(emit_expr(EBinary("==", ECall(EVar("inc"), [Arg { name: Some("by"), value: EInt(3) }]), EInt(3)))) == "inc(by: 3) == 3"
+  check render_tokens(emit_expr(EBinary("-", EUnary("-", EVar("a")), ECall(EVar("f"), [Arg { name: None, value: EUnary("-", EInt(1)) }])))) == "-a - f(-1)"
+  check render_tokens(emit_expr(EBinary("&&", EUnary("!", EVar("a")), EBinary("!in", EInt(1), EVar("s"))))) == "!a && 1 !in s"
 
 example quantifiers_reach_right
   check items_of("module m\nconst x: Bool = forall a: Int, b: Int: a == b ==> true\n") == [IConst("x", bool_type, EQuant("forall", [Param { name: "a", ty: int_type }, Param { name: "b", ty: int_type }], EBinary("==>", EBinary("==", EVar("a"), EVar("b")), EBool(true))))]
