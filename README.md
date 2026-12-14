@@ -2,9 +2,9 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**A language where the spec is the program, and the implementation is a cache.**
+**A language for writing what software must do, precisely enough to run it.**
 
-In JuLang you write what software is: its data, its states, the actions it takes, what each action must do, and what must never happen. You don't write how it works. Implementations are generated from the spec, accepted only on evidence that they meet it, and can be deleted and regenerated at any time. Nobody needs to read them, the same way nobody reads a compiler's assembly.
+In JuLang you write what software is: its data, its states, the actions it takes, what each action must do, and what must never happen. ju0 runs a spec's examples and searches it for bugs that no example covers. ju compiles a spec to a native program.
 
 ```ju
 module counter
@@ -81,14 +81,14 @@ Every binary passed the conformance cases, the spec's own examples and the diffe
 
 ## What runs today
 
-[ju0](docs/ju0.md) is the bootstrap interpreter. It runs a spec's examples, lets you drive its actions line by line, and explores a spec for bugs no example covers: it tests theorems on drawn values, and searches random traces of actions for a broken invariant. ju0 is itself specified in JuLang, in [`spec/ju0/`](spec/ju0), and this repository treats its own implementation the way the language treats every implementation:
-- The spec is in git. The implementation is not. It is a cache entry in `cache/ju0/`, currently in Rust.
+[ju0](docs/ju0.md) is the bootstrap interpreter. It runs a spec's examples, lets you drive its actions line by line, and explores a spec for bugs no example covers: it tests theorems on drawn values, and searches random traces of actions for a broken invariant. ju0 is itself specified in JuLang, in [`spec/ju0/`](spec/ju0). Its implementation is generated from that spec and checked against it:
+- The spec is in git. The implementation, currently in Rust, is not: it lives in `cache/ju0/`.
 - `make check` accepts the entry only when its receipt names the current spec and it passes every [conformance case](tests/conformance). Each case gives the exact output, taken from the spec's examples.
 - ju0 runs its own spec: the lexer, parser and evaluator in `spec/ju0/` are written in the language ju0 runs, and `make check` has the entry run their examples.
 - `make check` also runs a differential test: on generated programs, the entry must print what its spec, run by the entry, says it prints.
 - A release publishes the entry's source, and binaries for Linux, macOS and Windows on x86-64 and Arm64.
 
-[ju](docs/ju.md) is the compiler, and it is just starting. Its spec, in [`spec/ju/`](spec/ju), is written in JuLang and turns a module into an executable for macOS or Linux, on arm64 or x86-64, or into a WebAssembly module. It writes each file itself, with no assembler, linker or C library. For now ju0 runs it: `scripts/ju.py build` compiles a file, and the program it makes prints what `ju0 check` prints. ju compiles defs, consts and examples over `Int`, `Nat` and `Bool` so far, and says so for anything else.
+[ju](docs/ju.md) is the compiler. It is written in JuLang, in [`spec/ju/`](spec/ju), and makes executables for macOS and Linux on arm64 and x86-64, and WebAssembly modules. It writes each file itself, with no assembler, linker or C library. ju is in progress: so far it compiles defs, consts and examples over `Int`, `Nat`, `Bool`, `String` and `Seq`, and names anything else it can't compile yet. Until ju can compile itself, ju0 runs it: `scripts/ju.py build` compiles a file, and the program prints what `ju0 check` prints.
 
 ```
 make check    # the entry is current, its own tests pass, and it conforms to the spec
@@ -108,7 +108,7 @@ make key      # the cache key of spec/ju0
 | [`spec/ju/`](spec/ju) | The spec of ju, in JuLang |
 | [`std/`](std) | The standard library: JuLang modules ju0's spec, ju's spec and any other spec can use |
 | [`tests/conformance/`](tests/conformance) | Commands and the exact output the spec requires |
-| `cache/ju0/` | The cache entry, outside git |
+| `cache/ju0/` | ju0's implementation, generated from its spec and kept outside git |
 
 ## License
 
