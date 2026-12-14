@@ -1,0 +1,11 @@
+module m
+
+state volatile
+  n: Nat = 0
+
+action put(x: Option[Nat]) -> Nat
+  otherwise =>
+    n' = x.get_or(0)
+    n'
+
+invariant small: n < 50

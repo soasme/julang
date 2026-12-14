@@ -1,0 +1,4 @@
+$ ju0 check const_query.ju
+exit 2
+--- stderr
+error[E314] const_query.ju: const c cannot use query get

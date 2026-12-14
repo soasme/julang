@@ -1,0 +1,4 @@
+$ ju0 check underscore.ju
+exit 2
+--- stderr
+error[E200] underscore.ju:2:17 unexpected _

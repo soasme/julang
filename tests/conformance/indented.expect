@@ -1,0 +1,4 @@
+$ ju0 check indented.ju
+exit 2
+--- stderr
+error[E200] indented.ju:1:3 unexpected indent

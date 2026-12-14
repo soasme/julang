@@ -1,0 +1,7 @@
+$ ju0 check positions.ju
+exit 0
+--- stdout
+ok   sets
+ok   repeats
+ok   matches
+examples: 3, failed: 0

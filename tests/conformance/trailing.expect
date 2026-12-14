@@ -1,0 +1,4 @@
+$ ju0 check trailing.ju
+exit 0
+--- stdout
+examples: 0, failed: 0

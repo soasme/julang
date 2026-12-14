@@ -1,0 +1,9 @@
+module m
+
+state volatile
+  n: Nat = 0
+
+query get() -> Nat
+  otherwise => n
+
+const c: Nat = get()
