@@ -41,11 +41,14 @@ An action takes the first arm whose guard holds. `lines'` is the value of `lines
 ```ju
 invariant small: total() <= 30
 
+step property lines_only_grow:
+  lines'.len >= lines.len
+
 theorem counts_add_up:
   forall ls: Seq[Line]: count(ls) <= 10 * ls.len
 ```
 
-An invariant is checked after every action step. A theorem is a claim about every value of its types.
+An invariant is checked after every action step. A step property is too, and relates the state before the step, `lines`, to the state after it, `lines'`. A theorem is a claim about every value of its types.
 
 ## Examples
 

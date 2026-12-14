@@ -21,6 +21,9 @@ def count(ls: Seq[Line]) -> Nat = if ls.len == 0 then 0 else ls[0].qty + count(l
 
 invariant small: total() <= 30
 
+step property lines_only_grow:
+  lines'.len >= lines.len
+
 theorem counts_add_up:
   forall ls: Seq[Line]: count(ls) <= 10 * ls.len
 
