@@ -26,12 +26,23 @@ The input language, called the ju0 subset here:
 - `use a.b.{x, Y}` and `use a.b.x`, which bring types, consts and defs of another module into scope; using an enum brings its constructors;
 - expressions: integers, strings, booleans, names, calls with positional or named arguments, fields, indexing, unary and binary operators, lambdas, `if … then … else`, `match … { … }`, record literals with `..base` updates, sequence and set literals, and `{}`.
 
+Built-in methods, each defined in `eval.ju` (a method without arguments can drop its parentheses):
+
+| Receiver | Methods |
+| --- | --- |
+| `Seq` | `len`, `get`, `contains`, `index_of`, `slice`, `map`, `filter`, `all`, `any` |
+| `Set` | `len`, `contains`, `add`, `remove`, `to_seq`, `all`, `any` |
+| `Map` | `len`, `get`, `get_or`, `put`, `remove`, `keys`, `values`, `map_values`, `all`, `any` |
+| `String` | `len`, `chars` |
+| `Option` | `is_some`, `is_none`, `unwrap`, `get_or`, `or`, `map`, `all`, `any` |
+| `Result` | `is_ok`, `is_err`, `unwrap`, `ok` |
+
 ju0 also reads the parts of the precision layer it can't run, so a spec that uses them still loads:
 - a declarative `def` (an indented `ensures`) has no body to run, and calling it is error E419;
 - `forall` and `exists` parse anywhere a lambda can stand, and evaluating one is error E420;
 - a `theorem` needs a prover, so `ju0 check` lists it as `skip <name>`, and `ju0 explore` tests it on drawn values.
 
-Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces, budgets, holes and generics. ju0 checks types only at boundaries (parameters, results, fields, state and constants), not statically.
+Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces, budgets, holes and generics. When a spec loads, ju0 checks its names, effects, type names and assignments. It checks the types of values only at boundaries (parameters, results, fields, state and constants), not statically.
 
 `ju0 check`, `ju0 run` and `ju0 explore` take one or more files. The first file's examples run, its actions serve the session, or its theorems, actions and queries are explored. The other files are modules it may use, found by the name in their `module` line, not by their path. An error names the file it is in.
 
