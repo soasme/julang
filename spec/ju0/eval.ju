@@ -703,7 +703,6 @@ def lookup(p: Program, cx: Ctx, env: Map[String, Value], st: Map[String, Value],
   else if n in p.ctors then (if p.ctors.get(n).unwrap().payload.len == 0 then ok(VCtor(p.ctors.get(n).unwrap().owner, p.ctors.get(n).unwrap().index, n, []), st) else Err(ArityError(n)))
   else if n in p.defs || n in p.ops || n in p.decls then Err(ArityError(n))
   else if n in p.imports then lookup(dep_for(p, n), Pure, {}, {}, n)
-  else if cx == Pure && p.vars.any(v => v.name == n) then Err(ContextError(n))
   else Err(NameError(n)))
 
 def bind_pattern(pat: Pattern, v: Value) -> Option[Seq[FieldValue]] =
