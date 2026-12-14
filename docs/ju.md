@@ -9,7 +9,7 @@ The spec of ju is in [`spec/ju/`](../spec/ju), and it is written in JuLang, usin
 | `front.ju` | What ju can compile so far: it loads a module with ju0's front end and names the first thing it can't compile |
 | `ir.ju` | ju's intermediate form: a stack machine over 64-bit words, with structured `If` and `While`, calls and a few primitives |
 | `runtime.ju` | ju's runtime, written in the IR, so every target shares it: taking memory, building, joining, slicing and comparing strings and sequences, printing values, failing an example |
-| `lower.ju` | A module as IR: a function for each def, example and type, and `main`, which runs the examples |
+| `lower.ju` | A module as IR: a function for each def, example, type, record invariant and field, and `main`, which runs the examples |
 | `wasm.ju` | The IR as a WebAssembly module that imports WASI's `fd_write` and `proc_exit` |
 | `x86.ju`, `arm64.ju` | The IR as machine code for each architecture. Every instruction has a fixed size, so the image is laid out once and then written. x86-64 keeps IR values on the machine stack; arm64 keeps them on a stack of its own, in `x27`, because its `sp` must stay 16-byte aligned. A program talks to its system by system calls |
 | `machine.ju`, `image.ju` | What the architectures share: an image of read-only code and texts, followed by zeroed memory for globals, buffers and arm64's value stack |
@@ -45,18 +45,20 @@ examples: 1, failed: 0
 
 ## What ju compiles so far
 
-- `def` over `Int`, `Nat`, `Bool`, `String` and `Seq` of those, with an inline body or `let`s, positional or named arguments, and recursion;
+- `def` over `Int`, `Nat`, `Bool`, `String`, `Seq`, `Option`, `Result` and the module's own types, generic or not, with an inline body or `let`s, positional or named arguments, and recursion;
 - `const` of those types, which ju0 has already evaluated;
 - `example` with `let` and `check`, and `theorem`, which is skipped as `ju0 check` skips it;
 - integer literals, `+ - * / %` (division and remainder floor, as in ju0), comparisons, `==` and `!=`, `! && || ==>` (lazy), unary `-`, `if`;
 - string literals of ASCII characters, `++`, `len`, and comparisons, which order strings as ju0 does;
-- sequence literals, indexing, `++`, `len`, `slice`, `contains`, `in` and `!in`, and `==` that compares values all the way down.
+- sequence literals, indexing, `++`, `len`, `slice`, `contains`, `get`, `index_of`, `in` and `!in`, and `==` that compares values all the way down;
+- `record` with its invariants, `{ ..base, field: value }` and field access; `enum` and its constructors, `Some`, `None`, `Ok` and `Err` among them, with the methods of `Option` and `Result` that take no function;
+- `match` over every kind of pattern, and `type` with a refinement.
 
 Anything else is error E900, which names what ju can't compile yet, such as `record R` or `expression [1].len`.
 
 ## How the code works
 
-Every value is one 64-bit word. An `Int` n is `2n + 1`; `false` is 2 and `true` is 6; anything else is the address of an object on the heap, whose low three bits are 0. So a tag check is one instruction, and so is the test that tells a Bool from an Int. An object starts with its kind and its length; a string's bytes or a sequence's words follow. Each type a def names gets a function that checks a value against it, so a `Seq[Nat]` reports the element that isn't a `Nat`, as ju0 does. The heap is 256 MiB of zeroed memory, and the runtime takes from it in order and never gives back: a program that `ju0 check` runs is short-lived. Arithmetic works on tagged words directly. For example, `a + b` is `(a - 1) + b`, and the processor's overflow flag catches a result that doesn't fit.
+Every value is one 64-bit word. An `Int` n is `2n + 1`; `false` is 2 and `true` is 6; anything else is the address of an object on the heap, whose low three bits are 0. So a tag check is one instruction, and so is the test that tells a Bool from an Int. An object starts with three words: its kind, its length and an id, which says which record or constructor it is. A string's bytes, or the words of a sequence, record or constructor, follow. So equality, printing and patterns work the same way on every kind. Each type the module uses gets a function that checks a value against it, so a `Seq[Nat]` reports the element that isn't a `Nat`, and a refinement reports E411, as ju0 does. A field access looks up the record's id, and each record invariant is a function. The heap is 256 MiB of zeroed memory, and the runtime takes from it in order and never gives back: a program that `ju0 check` runs is short-lived. Arithmetic works on tagged words directly. For example, `a + b` is `(a - 1) + b`, and the processor's overflow flag catches a result that doesn't fit.
 
 Every target runs the same IR, so it computes the same way. ju0's checks are compiled in, because they are part of what a program means. A value of the wrong kind is E402. Division by zero is E403. A parameter or result outside `Nat` or `Bool` is E410, with the value. Calls that nest deeper than 10000 are E421. In the IR, a failure records its error and returns, and every call returns at once when a failure is recorded, up to the example, which prints `FAIL` and lets the next one run. Returning works on every target; WebAssembly has no other way to unwind the stack.
 
@@ -66,5 +68,5 @@ A def is an IR function. Its caller pushes the arguments, and the def keeps them
 
 - `Int` is unbounded in JuLang but 62 bits in ju so far. A result outside that range is error E900 where ju0 would go on. Compiling big integers is the next step.
 - Strings outside ASCII don't compile yet: JuLang has no way yet to get a character's code point, which ju needs to encode one as UTF-8.
-- Sets, maps, records, enums, `match`, lambdas, and so the methods that take them, state and actions don't compile yet, and neither do modules that `use` others.
+- Sets, maps, lambdas, and so the methods that take a function, state and actions don't compile yet, and neither do modules that `use` others.
 - No Windows target yet.

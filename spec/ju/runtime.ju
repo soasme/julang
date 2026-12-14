@@ -4,7 +4,23 @@ module ju.runtime
   verify standard
 
 use std.seq.distinct
-use ju.ir.{Op, Fn, function, text, fail, guard, either, kind_error, is_kind, field, item, byte_at, inc, tagged, string_kind, seq_kind}
+use ju.ir.{Op, Fn, function, text, fail, fail_shown, guard, either, kind_error, is_kind, field, item, byte_at, inc, tagged, truth, object, slot, string_kind, seq_kind, ctor_kind}
+
+const none_id: Nat = 0
+
+const some_id: Nat = 1
+
+const ok_id: Nat = 2
+
+const err_id: Nat = 3
+
+def id_in(i: Nat, lo: Nat) -> Seq[Op] = either(is_kind(i, ctor_kind), field(i, 16) ++ [Push(lo), Prim("ge_s")] ++ field(i, 16) ++ [Push(lo + 2), Prim("lt_s"), Prim("and")], [Push(0)])
+
+def is_id(i: Nat, id: Nat) -> Seq[Op] = field(i, 16) ++ [Push(id), Prim("eq")]
+
+def only(test: Seq[Op], m: String) -> Seq[Op] = guard(test ++ [Prim("eqz")], fail("E418", "no method " ++ m))
+
+def inner(i: Nat) -> Seq[Op] = field(i, slot(0))
 
 def put(s: String) -> Seq[Op] = text(s) ++ [Call("rt_put"), Prim("drop")]
 
@@ -35,13 +51,15 @@ const writing: Seq[Fn] = [
     either([Get(0), Push(1), Prim("and")], [Get(0), Push(1), Prim("shr_s"), Call("rt_put_int")],
       either([Get(0), Push(3), Prim("and"), Push(2), Prim("eq")], either([Get(0), Push(6), Prim("eq")], put("true") ++ [Push(0)], put("false") ++ [Push(0)]),
         either(is_kind(0, string_kind), [Get(0), Call("rt_put_quoted")],
+          either(is_kind(0, seq_kind) ++ [Prim("eqz")], [Get(0), Call("rt_put_object")],
           put_byte([Push(91)]) ++ [Push(0), Set(1), While([Get(1)] ++ field(0, 8) ++ [Prim("lt_s")], [Get(1), If(0, put(", "), [])] ++ item(0, 1) ++ [Call("rt_put_value"), Prim("drop")] ++ inc(1))] ++
-            put_byte([Push(93)]) ++ [Push(0)]))))
+            put_byte([Push(93)]) ++ [Push(0)])))))
 ]
 
 const failing: Seq[Fn] = [
   function("rt_fail", 4, [Get(0), Store("code"), Get(1), Store("code_len"), Get(2), Store("text"), Get(3), Store("text_len"), Push(1), Store("failed"), Push(0)]),
-  function("rt_fail_value", 3, begin(3) ++ put("value ") ++ [Get(0), Call("rt_put_value"), Prim("drop")] ++ put(" is not a ") ++ [Get(1), Get(2), Call("rt_put"), Prim("drop")] ++ finish("E410", 3)),
+  function("rt_fail_shown", 7, (begin(7) ++ [Get(2), Get(3), Call("rt_put"), Prim("drop"), Get(4), Call("rt_put_value"), Prim("drop"), Get(5), Get(6), Call("rt_put"), Prim("drop")] ++
+    [Load("cursor"), Push(7), Prim("add"), Push(-8), Prim("and"), Store("heap"), Get(0), Get(1), Get(7), Load("cursor"), Get(7), Prim("sub"), Call("rt_fail")])),
   function("rt_fail_index", 1, begin(1) ++ put("index out of range: ") ++ [Get(0), Call("rt_put_int"), Prim("drop")] ++ finish("E405", 1))
 ]
 
@@ -49,9 +67,12 @@ const memory: Seq[Fn] = [
   function("rt_alloc", 1, [Load("heap"), Set(1), Load("heap"), Get(0), Push(7), Prim("add"), Push(-8), Prim("and"), Prim("add"), Store("heap"), Get(1)]),
   function("rt_copy", 3, [Push(0), Set(3), While([Get(3), Get(2), Prim("lt_s")], [Get(1), Get(3), Prim("add"), Get(0), Get(3), Prim("add"), Prim("load8"), Prim("store8")] ++ inc(3)), Push(0)]),
   function("rt_kind", 1, either([Get(0), Push(7), Prim("and"), Prim("eqz")], field(0, 0), [Push(0)])),
-  function("rt_new", 3, [Get(2), Push(16), Prim("add"), Call("rt_alloc"), Set(3), Get(3), Get(0), Prim("store64"), Get(3), Push(8), Prim("add"), Get(1), Prim("store64"), Get(3)]),
-  function("rt_str", 2, [Push(string_kind), Get(1), Get(1), Call("rt_new"), Set(2), Get(0), Get(2), Push(16), Prim("add"), Get(1), Call("rt_copy"), Prim("drop"), Get(2)]),
-  function("rt_seq", 1, [Push(seq_kind), Get(0), Get(0), Push(8), Prim("mul"), Call("rt_new")])
+  function("rt_new", 3, [Get(2), Push(24), Prim("add"), Call("rt_alloc"), Set(3), Get(3), Get(0), Prim("store64"), Get(3), Push(8), Prim("add"), Get(1), Prim("store64"), Get(3)]),
+  function("rt_str", 2, [Push(string_kind), Get(1), Get(1), Call("rt_new"), Set(2), Get(0), Get(2), Push(24), Prim("add"), Get(1), Call("rt_copy"), Prim("drop"), Get(2)]),
+  function("rt_seq", 1, [Push(seq_kind), Get(0), Get(0), Push(8), Prim("mul"), Call("rt_new")]),
+  function("rt_object", 3, [Get(0), Get(1), Get(1), Push(8), Prim("mul"), Call("rt_new"), Set(3), Get(3), Push(16), Prim("add"), Get(2), Prim("store64"), Get(3)]),
+  function("rt_some", 1, object(ctor_kind, 1, some_id) ++ [Set(1), Get(1), Push(slot(0)), Prim("add"), Get(0), Prim("store64"), Get(1)]),
+  function("rt_none", 0, object(ctor_kind, 0, none_id))
 ]
 
 const values: Seq[Fn] = [
@@ -59,8 +80,8 @@ const values: Seq[Fn] = [
     guard([Get(1), Call("rt_kind"), Get(2), Prim("ne"), Get(2), Prim("eqz"), Prim("or")], kind_error("++")) ++
     either([Get(2), Push(seq_kind), Prim("eq")], [Push(8)], [Push(1)]) ++ [Set(3)] ++ field(0, 8) ++ [Set(4)] ++ field(1, 8) ++ [Set(5)] ++
     [Get(2), Get(4), Get(5), Prim("add"), Get(4), Get(5), Prim("add"), Get(3), Prim("mul"), Call("rt_new"), Set(6)] ++
-    [Get(0), Push(16), Prim("add"), Get(6), Push(16), Prim("add"), Get(4), Get(3), Prim("mul"), Call("rt_copy"), Prim("drop")] ++
-    [Get(1), Push(16), Prim("add"), Get(6), Push(16), Prim("add"), Get(4), Get(3), Prim("mul"), Prim("add"), Get(5), Get(3), Prim("mul"), Call("rt_copy"), Prim("drop"), Get(6)])),
+    [Get(0), Push(24), Prim("add"), Get(6), Push(24), Prim("add"), Get(4), Get(3), Prim("mul"), Call("rt_copy"), Prim("drop")] ++
+    [Get(1), Push(24), Prim("add"), Get(6), Push(24), Prim("add"), Get(4), Get(3), Prim("mul"), Prim("add"), Get(5), Get(3), Prim("mul"), Call("rt_copy"), Prim("drop"), Get(6)])),
   function("rt_compare", 2, (field(0, 8) ++ [Set(2)] ++ field(1, 8) ++ [Set(3), Push(0), Set(4)] ++
     [While([Get(4), Get(2), Prim("lt_s"), Get(4), Get(3), Prim("lt_s"), Prim("and")] ++ byte_at(0, 4) ++ byte_at(1, 4) ++ [Prim("eq"), Prim("and")], inc(4))] ++
     either([Get(4), Get(2), Prim("lt_s"), Get(4), Get(3), Prim("lt_s"), Prim("and")],
@@ -70,7 +91,7 @@ const values: Seq[Fn] = [
   function("rt_equal", 2, [Get(0), Call("rt_kind"), Set(2)] ++
     either([Get(1), Call("rt_kind"), Get(2), Prim("ne")], [Push(2)],
       either([Get(2), Push(string_kind), Prim("eq")], either([Get(0), Get(1), Call("rt_compare"), Prim("eqz")], [Push(6)], [Push(2)]),
-        either(field(0, 8) ++ field(1, 8) ++ [Prim("ne")], [Push(2)],
+        either(field(0, 8) ++ field(1, 8) ++ [Prim("ne")] ++ field(0, 16) ++ field(1, 16) ++ [Prim("ne"), Prim("or")], [Push(2)],
           [Push(0), Set(3), Push(6), Set(4), While([Get(3)] ++ field(0, 8) ++ [Prim("lt_s"), Get(4), Push(6), Prim("eq"), Prim("and")], item(0, 3) ++ item(1, 3) ++ [Call("rt_same"), Set(4)] ++ inc(3)), Get(4)])))),
   function("rt_len", 1, [Get(0), Call("rt_kind"), Set(1)] ++ guard([Get(1), Push(string_kind), Prim("ne"), Get(1), Push(seq_kind), Prim("ne"), Prim("and")], fail("E418", "no method len")) ++ field(0, 8) ++ [Set(2)] ++ tagged(2)),
   function("rt_index", 2, (guard(is_kind(0, seq_kind) ++ [Prim("eqz")], kind_error("[]")) ++ guard([Get(1), Push(1), Prim("and"), Prim("eqz")], kind_error("[]")) ++
@@ -80,8 +101,22 @@ const values: Seq[Fn] = [
     guard([Get(3), Push(0), Prim("lt_s"), Get(3), Get(5), Prim("gt_s"), Prim("or")], bad_index(3)) ++
     guard([Get(4), Get(3), Prim("lt_s"), Get(4), Get(5), Prim("gt_s"), Prim("or")], bad_index(4)) ++
     [Push(seq_kind), Get(4), Get(3), Prim("sub"), Get(4), Get(3), Prim("sub"), Push(8), Prim("mul"), Call("rt_new"), Set(6)] ++
-    [Get(0), Push(16), Prim("add"), Get(3), Push(8), Prim("mul"), Prim("add"), Get(6), Push(16), Prim("add"), Get(4), Get(3), Prim("sub"), Push(8), Prim("mul"), Call("rt_copy"), Prim("drop"), Get(6)])),
+    [Get(0), Push(24), Prim("add"), Get(3), Push(8), Prim("mul"), Prim("add"), Get(6), Push(24), Prim("add"), Get(4), Get(3), Prim("sub"), Push(8), Prim("mul"), Call("rt_copy"), Prim("drop"), Get(6)])),
   function("rt_find", 2, [Push(0), Set(2), Push(0), Set(3), While([Get(2)] ++ field(0, 8) ++ [Prim("lt_s"), Get(3), Prim("eqz"), Prim("and")], item(0, 2) ++ [Get(1), Call("rt_same"), Push(6), Prim("eq"), Set(3)] ++ inc(2)), Get(3)]),
+  function("rt_is_some", 1, only(id_in(0, none_id), "is_some") ++ truth(is_id(0, some_id))),
+  function("rt_is_none", 1, only(id_in(0, none_id), "is_none") ++ truth(is_id(0, none_id))),
+  function("rt_is_ok", 1, only(id_in(0, ok_id), "is_ok") ++ truth(is_id(0, ok_id))),
+  function("rt_is_err", 1, only(id_in(0, ok_id), "is_err") ++ truth(is_id(0, err_id))),
+  function("rt_get_or", 2, only(id_in(0, none_id), "get_or") ++ either(is_id(0, some_id), inner(0), [Get(1)])),
+  function("rt_or", 2, only(id_in(0, none_id), "or") ++ either(is_id(0, some_id), [Get(0)], [Get(1)])),
+  function("rt_ok", 1, only(id_in(0, ok_id), "ok") ++ either(is_id(0, ok_id), inner(0) ++ [Call("rt_some")], [Call("rt_none")])),
+  function("rt_unwrap", 1,
+    either(id_in(0, none_id), either(is_id(0, some_id), inner(0), fail("E406", "unwrap of None")),
+      either(id_in(0, ok_id), either(is_id(0, ok_id), inner(0), fail_shown("E407", "unwrap of Err(", inner(0), ")")), fail("E418", "no method unwrap")))),
+  function("rt_get", 2, (no_method(0, seq_kind, "get") ++ guard([Get(1), Push(1), Prim("and"), Prim("eqz")], kind_error("get")) ++ [Get(1), Push(1), Prim("shr_s"), Set(2)] ++
+    either([Get(2), Push(0), Prim("ge_s"), Get(2)] ++ field(0, 8) ++ [Prim("lt_s"), Prim("and")], item(0, 2) ++ [Call("rt_some")], [Call("rt_none")]))),
+  function("rt_index_of", 2, (no_method(0, seq_kind, "index_of") ++ [Push(0), Set(2), Push(0), Set(3), While([Get(2)] ++ field(0, 8) ++ [Prim("lt_s"), Get(3), Prim("eqz"), Prim("and")], item(0, 2) ++ [Get(1), Call("rt_same"), Push(6), Prim("eq"), Set(3), Get(3), Prim("eqz"), If(0, inc(2), [])]),
+    Get(3), If(1, tagged(2) ++ [Call("rt_some")], [Call("rt_none")])])),
   function("rt_contains", 2, no_method(0, seq_kind, "contains") ++ [Get(0), Get(1), Call("rt_find"), Push(4), Prim("mul"), Push(2), Prim("add")])
 ]
 

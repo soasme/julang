@@ -1,0 +1,19 @@
+$ ju0 check kinds.ju
+exit 1
+--- stdout
+ok   records
+ok   enums
+FAIL record_invariant: error[E412] invariant Span.ordered violated
+FAIL refinement: error[E411] value 12 violates the refinement of Small
+FAIL missing_field: error[E413] bad field y
+FAIL unknown_field: error[E413] bad field z
+FAIL wrong_ctor: error[E410] value 1 is not a Point
+FAIL shown_record: error[E410] value Point { x: 1, y: 2 } is not a Span
+FAIL shown_ctor: error[E410] value Line(Point { x: 1, y: 2 }, Point { x: 3, y: 4 }) is not a Nat
+FAIL unwrap_none: error[E406] unwrap of None
+FAIL unwrap_err: error[E407] unwrap of Err(Some("x"))
+FAIL no_pattern: error[E409] no pattern matched 4
+FAIL generic_box: error[E410] value -1 is not a Nat
+FAIL arity: error[E414] wrong arguments for Line
+FAIL no_field: error[E418] no method x
+examples: 15, failed: 13

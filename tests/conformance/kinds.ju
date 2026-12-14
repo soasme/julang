@@ -1,0 +1,59 @@
+module kinds
+type Small = Nat where self < 10
+record Point
+  x: Int
+  y: Int
+record Span
+  lo: Nat
+  hi: Nat
+  invariant ordered: lo <= hi
+enum Shape { Dot(Point), Line(Point, Point), Empty }
+record Box[T]
+  item: T
+def area(s: Shape) -> Nat =
+  match s {
+    Dot(_) => 0,
+    Line(a, b) => (if a.x == b.x then 0 else 1),
+    Empty => 0
+  }
+def name(s: Shape) -> String = match s { Dot(_) => "dot", Line(_, _) => "line", Empty => "empty" }
+def small(n: Small) -> Small = n
+def first(xs: Seq[Int]) -> Option[Int] = xs.get(0)
+def width(s: Span) -> Nat = s.hi - s.lo
+def moved(p: Point) -> Point = Point { ..p, x: p.x + 1 }
+def label(n: Int) -> String = match n { 0 => "zero", 1 => "one", _ => "many" }
+def unboxed(b: Box[Nat]) -> Nat = b.item
+example records
+  check moved(Point { x: 1, y: 2 }) == Point { x: 2, y: 2 } && moved(Point { x: 1, y: 2 }).y == 2
+  check width(Span { lo: 2, hi: 5 }) == 3 && Box { item: "a" }.item == "a"
+example enums
+  check area(Line(Point { x: 0, y: 0 }, Point { x: 1, y: 0 })) == 1 && name(Empty) == "empty" && area(Dot(Point { x: 3, y: 3 })) == 0
+  check first([4, 5]) == Some(4) && first([]) == None && first([7]).unwrap() == 7 && first([]).get_or(9) == 9
+  check first([1]).is_some && first([]).is_none && [3, 4].index_of(4) == Some(1) && Ok(1).is_ok && Err("e").ok == None
+  check label(0) == "zero" && label(5) == "many" && small(3) == 3
+example record_invariant
+  check width(Span { lo: 5, hi: 2 }) == 0
+example refinement
+  check small(12) == 12
+example missing_field
+  check Point { x: 1 } == Point { x: 1, y: 0 }
+example unknown_field
+  check Point { x: 1, y: 2, z: 3 }.x == 1
+example wrong_ctor
+  check area(Dot(1)) == 0
+example shown_record
+  check width(Point { x: 1, y: 2 }) == 0
+example shown_ctor
+  check small(Line(Point { x: 1, y: 2 }, Point { x: 3, y: 4 })) == 0
+example unwrap_none
+  check first([]).unwrap() == 0
+example unwrap_err
+  check Err(Some("x")).unwrap() == 0
+example no_pattern
+  check name(match 3 { 3 => Empty }) == "empty" && (match 4 { 3 => 1 }) == 1
+example generic_box
+  check unboxed(Box { item: -1 }) == 0
+example arity
+  check Line(Point { x: 1, y: 2 }) == Empty
+example no_field
+  check Some(1).x == 1
