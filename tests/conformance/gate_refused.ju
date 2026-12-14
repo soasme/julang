@@ -1,0 +1,16 @@
+module m
+
+state durable
+  n: Nat = 0
+
+action inc() -> Nat
+  otherwise =>
+    n' = n + 1
+    n'
+
+invariant small: n < 2
+
+surface cli m
+  command "inc"
+    call inc()
+    on k => exit 0

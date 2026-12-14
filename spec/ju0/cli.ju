@@ -315,20 +315,23 @@ def drawn_traces(p: Program, s: Surface, n: Nat, seed: Nat, acc: Seq[Seq[Seq[Str
   if n == 0 then acc else match drawn_trace(p, s, 1 + roll(seed, gate_calls), next_seed(seed), []) { t => drawn_traces(p, s, n - 1, t.seed, acc ++ [t.calls]) }
 
 record Plan
+  explored: String
   traces: Seq[Seq[Seq[String]]]
   wants: Seq[Seq[CliOutput]]
 
 def wanted(ss: Seq[Source], trace: Seq[Seq[String]], i: Nat, store: String, acc: Seq[CliOutput]) -> Seq[CliOutput] =
   if i >= trace.len then acc else match exec_sources(ss, store, trace[i]) { e => wanted(ss, trace, i + 1, e.store, acc ++ [e.output]) }
 
-def planned(ss: Seq[Source], traces: Seq[Seq[Seq[String]]]) -> Plan = Plan { traces, wants: traces.map(t => wanted(ss, t, 0, "", [])) }
+def planned(ss: Seq[Source], explored: String, traces: Seq[Seq[Seq[String]]]) -> Plan = Plan { explored, traces, wants: traces.map(t => wanted(ss, t, 0, "", [])) }
 
 def gate_plan(ss: Seq[Source]) -> Result[Plan, CliOutput] =
   match load_sources(ss) {
     Err(msg) => Err(CliOutput { exit_code: 2, stdout: "", stderr: msg }),
     Ok(p) => (match p.cli {
       None => Err(exec_sources(ss, "", []).output),
-      Some(s) => Ok(planned(ss, drawn_traces(p, s, gate_traces, 0, [])))
+      Some(s) => (match explore_report(tried(p), explore(p)) {
+        e => (if e.exit_code != 0 then Err(e) else Ok(planned(ss, e.stdout, drawn_traces(p, s, gate_traces, 0, []))))
+      })
     })
   }
 
@@ -349,8 +352,8 @@ def differing(trace: Seq[Seq[String]], want: Seq[CliOutput], got: Seq[CliOutput]
 def gate_verdict(plan: Plan, got: Seq[Seq[CliOutput]]) -> CliOutput =
   let found = flat(upto(0, plan.traces.len).map(i => differing(plan.traces[i], plan.wants[i], got.get(i).get_or([]), 0).map(d => [d]).get_or([])))
   let summary = "gate: traces " ++ nat_text(plan.traces.len) ++ ", differ: " ++ nat_text(found.len) ++ "\n"
-  (if found.len == 0 then CliOutput { exit_code: 0, stdout: summary, stderr: "" }
-  else CliOutput { exit_code: 1, stdout: "differs on\n" ++ found.filter(d => found.all(e => d.calls <= e.calls))[0].text ++ summary, stderr: "" })
+  (if found.len == 0 then CliOutput { exit_code: 0, stdout: plan.explored ++ summary, stderr: "" }
+  else CliOutput { exit_code: 1, stdout: plan.explored ++ "differs on\n" ++ found.filter(d => found.all(e => d.calls <= e.calls))[0].text ++ summary, stderr: "" })
 
 def one(path: String, text: String) -> Seq[Source] = [Source { path, text }]
 
@@ -804,14 +807,22 @@ example surfaces_are_checked_before_they_run
   check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"go\"\n    call 300\n    on v => exit v\n"), "", ["go"]).output.stderr == "error[E425] exit code 300 is not in 0..255\n"
 
 example the_gate_compares_every_call_with_the_spec
-  let plan = planned(one("tally.ju", tally_src), [[["add", "3"], ["runs"]]])
+  let plan = planned(one("tally.ju", tally_src), "", [[["add", "3"], ["runs"]]])
   check gate_verdict(plan, [[CliOutput { exit_code: 0, stdout: "total 3\n", stderr: "" }, CliOutput { exit_code: 1, stdout: "", stderr: "" }]]) == CliOutput { exit_code: 0, stdout: "gate: traces 1, differ: 0\n", stderr: "" }
   check gate_verdict(plan, [[CliOutput { exit_code: 0, stdout: "total 3\n", stderr: "" }, CliOutput { exit_code: 0, stdout: "1", stderr: "" }]]).stdout == "differs on\n  $ add 3\n  $ runs\n  want exit 1, stdout \"\", stderr \"\"\n  got  exit 0, stdout \"1\", stderr \"\"\ngate: traces 1, differ: 1\n"
   check gate_verdict(plan, []).exit_code == 1
+
+example the_gate_refuses_a_spec_that_breaks_its_own_rules
+  check gate_plan(one("m.ju", "module m\nstate durable\n  n: Nat = 0\naction inc() -> Nat\n  otherwise =>\n    n' = n + 1\n    n'\ninvariant small: n < 2\nsurface cli m\n  command \"inc\"\n    call inc()\n    on k => exit 0\n")) == Err(CliOutput {
+    exit_code: 1,
+    stdout: "FAIL error[E412] invariant small violated\n  inc()\n  inc()\ntheorems: 0, failed: 0\ntraces: 1, failed: 1\n",
+    stderr: ""
+  })
 
 example the_gate_draws_calls_from_the_usages
   let plan = gate_plan(one("tally.ju", tally_src)).unwrap().traces
   check plan.len == 100 && plan.all(t => t.len >= 1 && t.len <= 5)
   check plan.all(t => t.all(a => (a.len == 2 && a[0] == "add") || a == ["runs"] || a.len == 1))
   check plan.any(t => t.any(a => a == ["runs"])) && plan.any(t => t.any(a => a.len == 1 && a != ["runs"]))
+  check gate_plan(one("tally.ju", tally_src)).unwrap().explored == explore_sources(one("tally.ju", tally_src)).stdout
   check gate_plan(one("m.ju", "module m\n")) == Err(CliOutput { exit_code: 2, stdout: "", stderr: "error[E317] m.ju: module m has no surface to run\n" })

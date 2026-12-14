@@ -1,0 +1,8 @@
+$ ju0 gate gate_refused.ju -- python3 tally_entry.py
+exit 1
+--- stdout
+FAIL error[E412] invariant small violated
+  inc()
+  inc()
+theorems: 0, failed: 0
+traces: 1, failed: 1

@@ -1,4 +1,6 @@
 $ ju0 gate tally.ju -- python3 tally_entry.py
 exit 0
 --- stdout
+theorems: 0, failed: 0
+traces: 100, failed: 0
 gate: traces 100, differ: 0
