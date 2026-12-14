@@ -1,0 +1,6 @@
+$ ju0 explore cart.ju
+exit 0
+--- stdout
+ok   counts_add_up
+theorems: 1, failed: 0
+traces: 100, failed: 0

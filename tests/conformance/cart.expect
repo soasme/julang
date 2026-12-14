@@ -1,0 +1,6 @@
+$ ju0 check cart.ju
+exit 0
+--- stdout
+skip counts_add_up
+ok   adding_counts
+examples: 1, failed: 0

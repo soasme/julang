@@ -1,0 +1,31 @@
+module cart
+
+type Qty = Nat where self <= 10
+
+record Line
+  item: String
+  qty: Qty
+
+state volatile
+  lines: Seq[Line] = []
+
+action add(item: String, qty: Qty) -> Nat
+  when lines.len >= 3 => lines.len
+  otherwise =>
+    lines' = lines ++ [Line { item, qty }]
+    lines'.len
+
+query total() -> Nat
+  otherwise => count(lines)
+
+def count(ls: Seq[Line]) -> Nat = if ls.len == 0 then 0 else ls[0].qty + count(ls.slice(1, ls.len))
+
+invariant small: total() <= 30
+
+theorem counts_add_up:
+  forall ls: Seq[Line]: count(ls) <= 10 * ls.len
+
+example adding_counts
+  check add(item: "tea", qty: 2) == 1
+  check add(item: "jam", qty: 3) == 2
+  check total() == 5

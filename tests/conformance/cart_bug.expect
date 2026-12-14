@@ -1,0 +1,13 @@
+$ ju0 explore cart_bug.ju
+exit 1
+--- stdout
+ok   counts_add_up
+FAIL error[E412] invariant small violated
+  add(item: "", qty: 10)
+  add(item: "", qty: 3)
+  add(item: "", qty: 10)
+  add(item: "", qty: 3)
+  add(item: "", qty: 3)
+  add(item: "", qty: 2)
+theorems: 1, failed: 0
+traces: 6, failed: 1
