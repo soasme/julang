@@ -4,12 +4,17 @@ module std.seq
   verify standard
 
 def flat[T](xss: Seq[Seq[T]]) -> Seq[T] =
-  if xss.len == 0 then [] else xss[0] ++ flat(xss.slice(1, xss.len))
+  (if xss.len == 0 then []
+  else if xss.len == 1 then xss[0]
+  else flat(xss.slice(0, xss.len / 2)) ++ flat(xss.slice(xss.len / 2, xss.len)))
 
 def distinct[T](xs: Seq[T], i: Nat, acc: Seq[T]) -> Seq[T] =
   if i >= xs.len then acc else distinct(xs, i + 1, (if acc.contains(xs[i]) then acc else acc ++ [xs[i]]))
 
-def upto(i: Nat, n: Nat) -> Seq[Nat] = if i >= n then [] else [i] ++ upto(i + 1, n)
+def upto(i: Nat, n: Nat) -> Seq[Nat] =
+  (if i >= n then []
+  else if i + 1 == n then [i]
+  else upto(i, (i + n) / 2) ++ upto((i + n) / 2, n))
 
 example sequences_flatten
   check flat([[1], [], [2, 3]]) == [1, 2, 3]

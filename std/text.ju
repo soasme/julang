@@ -9,7 +9,10 @@ def is_digit(c: String) -> Bool = c >= "0" && c <= "9"
 
 def is_alpha(c: String) -> Bool = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_"
 
-def join(xs: Seq[String]) -> String = if xs.len == 0 then "" else xs[0] ++ join(xs.slice(1, xs.len))
+def join(xs: Seq[String]) -> String =
+  (if xs.len == 0 then ""
+  else if xs.len == 1 then xs[0]
+  else join(xs.slice(0, xs.len / 2)) ++ join(xs.slice(xs.len / 2, xs.len)))
 
 def join_sep(xs: Seq[String], s: String) -> String =
   (if xs.len == 0 then ""
