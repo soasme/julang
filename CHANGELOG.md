@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0
+
+* Specs can have a command-line surface: `surface cli` maps arguments to calls and each outcome to an exit code, stdout and stderr, and `ju0 exec` runs one call, keeping durable state between runs
+* Specs can have an HTTP surface: routes decode JSON bodies by type and reply with a status and JSON, and `ju0 serve` runs the spec as a server
+* `ju0 gate` checks a program in any language against a spec's surface: it draws traces of calls, reusing ids from earlier answers, runs each from an empty directory, and shows the shortest one that differs from what the spec says. It explores the spec first and refuses to judge against a spec whose theorems, invariants or step properties fail
+* A standard library in `std/`: `std.text`, `std.seq` and `std.json`, each with examples; `std.json` parses and prints JSON, and its theorems say printed JSON parses back
+* A command's `let` puts its `else` arm on its own indented line, so `ju0 fmt` keeps long lets readable
+* The spec is the only source of truth: an implementation, its source and its binaries, is a cache an agent materializes and the tools check
+
 ## 0.8.0
 
 * `ju0 diff` classifies a change. It searches for a breaking trace, where a call that gave a value now gives something else, and a refining one, where a call that failed now gives a value. A change that only refines exits 0; with both kinds, the change is incomparable
