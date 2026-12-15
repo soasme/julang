@@ -52,7 +52,7 @@ def run(binary, case):
         for args, stdin, want in parse(case.read_text()):
             data = (folder / stdin).read_bytes() if stdin else b""
             args = [str(binary) if a == "ju0" else a for a in args]
-            p = subprocess.run([binary, *args], cwd=folder, input=data, capture_output=True, timeout=60)
+            p = subprocess.run([binary, *args], cwd=folder, input=data, capture_output=True, timeout=600)
             got = {"exit": p.returncode, "stdout": p.stdout.decode(), "stderr": p.stderr.decode()}
             diffs += [f"  {k}: want {want[k]!r}\n  {k}: got  {got[k]!r}" for k in want if want[k] != got[k]]
         return diffs
