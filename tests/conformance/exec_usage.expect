@@ -1,7 +1,7 @@
 $ ju0 exec tally.ju add 3
 exit 64
 --- stderr
-usage: ju0 check <file>... | ju0 run <file>... | ju0 exec <file>... -- <arg>... | ju0 gate <file>... -- <program>... | ju0 explore <file>... | ju0 boundaries <file>... | ju0 pin <file>... | ju0 diff <old> <new> <file>... | ju0 fmt <file>
+usage: ju0 check <file>... | ju0 run <file>... | ju0 exec <file>... -- <arg>... | ju0 gate <file>... -- <program>... | ju0 serve <file>... | ju0 explore <file>... | ju0 boundaries <file>... | ju0 pin <file>... | ju0 diff <old> <new> <file>... | ju0 fmt <file>
 $ ju0 exec nope.ju -- add 3
 exit 2
 --- stderr

@@ -8,6 +8,7 @@ use ju0.cli.{
   check_sources,
   run_session,
   exec_sources,
+  unservable,
   gate_plan,
   gate_verdict,
   explore_sources,
@@ -17,7 +18,7 @@ use ju0.cli.{
   fmt_sources
 }
 
-uses fs: Fs, stdin: Stdin, proc: Proc
+uses fs: Fs, stdin: Stdin, proc: Proc, net: Net
 
 surface cli ju0
   command "check <files...>"
@@ -42,8 +43,16 @@ surface cli ju0
       else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
     let Ok(plan) = gate_plan(sources)
       else Err(out) => exit out.exit_code stdout out.stdout stderr out.stderr
-    call proc.run_traces(fs.absolute(program), plan.traces)
+    call proc.run_traces(plan.kind, fs.absolute(program), plan.traces)
     on got => exit gate_verdict(plan, got).exit_code stdout gate_verdict(plan, got).stdout
+  command "serve <files...>"
+    let Ok(sources) = fs.read_sources(files)
+      else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
+    let None = unservable(sources)
+      else Some(out) => exit out.exit_code stdout out.stdout stderr out.stderr
+    call net.serve(sources)
+    on Ok(_) => exit 0
+    on Err(why) => exit 2 stderr "error[E002] cannot serve: " ++ why ++ "\n"
   command "explore <files...>"
     let Ok(sources) = fs.read_sources(files)
       else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
@@ -69,4 +78,4 @@ surface cli ju0
       else Err(missing) => exit 2 stderr "error[E001] cannot read " ++ missing ++ "\n"
     call diff_sources(sources)
     on out => exit out.exit_code stdout out.stdout stderr out.stderr
-  otherwise => exit 64 stderr "usage: ju0 check <file>... | ju0 run <file>... | ju0 exec <file>... -- <arg>... | ju0 gate <file>... -- <program>... | ju0 explore <file>... | ju0 boundaries <file>... | ju0 pin <file>... | ju0 diff <old> <new> <file>... | ju0 fmt <file>\n"
+  otherwise => exit 64 stderr "usage: ju0 check <file>... | ju0 run <file>... | ju0 exec <file>... -- <arg>... | ju0 gate <file>... -- <program>... | ju0 serve <file>... | ju0 explore <file>... | ju0 boundaries <file>... | ju0 pin <file>... | ju0 diff <old> <new> <file>... | ju0 fmt <file>\n"

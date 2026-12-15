@@ -1,0 +1,20 @@
+$ ju0 exec tictactoe.ju -- POST /games
+exit 0
+--- stdout
+201 0
+$ ju0 exec tictactoe.ju -- POST /games/0/moves '{"player": "X", "square": 4}'
+exit 0
+--- stdout
+200 "OToMove"
+$ ju0 exec tictactoe.ju -- POST /games/0/moves '{"player": "X", "square": 0}'
+exit 0
+--- stdout
+422 "NotYourTurn"
+$ ju0 exec tictactoe.ju -- GET /games/0
+exit 0
+--- stdout
+200 {"moves":[{"player":"X","square":4}],"status":"OToMove"}
+$ ju0 exec tictactoe.ju -- GET /games/1
+exit 0
+--- stdout
+404

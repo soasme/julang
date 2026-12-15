@@ -5,10 +5,11 @@ module ju0.cli
 
 use std.text.{join, join_sep, lines, nat_text, int_text, split_lines, is_blank, quote, is_alpha, is_digit}
 use std.seq.{flat, distinct, upto}
+use std.json.{json_text, canonical, parse_json}
 use ju0.lexer.{Pos, LexError, LexErrorKind, TokenKind, lex}
-use ju0.syntax.{SyntaxError, Line, Module, parse, parse_line, token_text, fmt}
-use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, EvalError, Surface, Word, load, eval, advanced, run_check, show, error_message, error_text, serve, words}
-use ju0.explore.{Traced, Tried, Boundary, Told, Found, Rival, Change, is_error, explore, tried, told, call_text, boundaries, reaching, steps, string_pool, int_pool, roll, next_seed}
+use ju0.syntax.{SyntaxError, Line, Module, Command, TypeRef, parse, parse_line, token_text, fmt}
+use ju0.eval.{Program, StaticError, LoadError, Check, Outcome, CheckResult, Ctx, Value, EvalError, Surface, Word, load, eval, advanced, run_check, show, error_message, error_text, serve, serve_from, words, route_words, methods, value_json}
+use ju0.explore.{Traced, Tried, Boundary, Told, Found, Rival, Change, is_error, explore, tried, told, call_text, boundaries, reaching, steps, string_pool, int_pool, roll, next_seed, gen, Draw}
 
 record CliOutput
   exit_code: Nat
@@ -51,7 +52,7 @@ def static_code(e: StaticError) -> String =
     AssignToNonState(_) => "E305", DoubleAssign(_) => "E306", ConstFailed(_, _) => "E307", StateInitFailed(_, _) => "E308",
     InitialInvariantFailed(_) => "E309", UnknownModule(_) => "E310", NotImportable(_, _) => "E311", ModuleCycle(_) => "E312",
     DuplicateModule(_) => "E313", EffectBreach(_, _, _) => "E314", UnknownName(_, _) => "E315",
-    BadUsage(_) => "E316", NoSurface(_) => "E317"
+    BadUsage(_) => "E316", NoSurface(_, _) => "E317"
   }
 
 def static_text(e: StaticError) -> String =
@@ -71,8 +72,8 @@ def static_text(e: StaticError) -> String =
     DuplicateModule(n) => "module " ++ n ++ " is given twice",
     EffectBreach(what, kind, n) => what ++ " cannot use " ++ kind ++ " " ++ n,
     UnknownName(what, n) => what ++ " uses unknown name " ++ n,
-    BadUsage(u) => "command usage " ++ quote(u) ++ " is malformed",
-    NoSurface(n) => "module " ++ n ++ " has no surface to run"
+    BadUsage(u) => "usage " ++ quote(u) ++ " is malformed",
+    NoSurface(n, k) => "module " ++ n ++ " has no " ++ k ++ "surface to " ++ (if k == "" then "run" else "serve")
   }
 
 def static_message(file: String, e: StaticError) -> String =
@@ -269,13 +270,36 @@ def replayed(p: Program, s: Surface, st: Map[String, Value], runs: Seq[String], 
   (if i >= runs.len then st
   else match serve(p, s, st, stored_args(runs[i])) { r => replayed(p, s, (if r.answer.is_ok then r.st else st), runs, i + 1) })
 
+def no_surface(ss: Seq[Source], k: String) -> CliOutput =
+  CliOutput { exit_code: 2, stdout: "", stderr: static_message(ss[0].path, NoSurface(join_sep(parse_sources(ss, 0, []).unwrap()[0].header.path, "."), k)) }
+
+def http_text(status: Nat, body: String) -> String = nat_text(status) ++ (if body == "" then "" else " " ++ body)
+
+record Hosted
+  output: CliOutput
+  st: Map[String, Value]
+
+def hosted(p: Program, s: Surface, st: Map[String, Value], args: Seq[String]) -> Hosted =
+  match (if s.kind == "cli" then serve(p, s, st, args) else serve_from(p, s, st, args, 0)) {
+    r => (match r.answer {
+      Ok(a) => Hosted { output: CliOutput { exit_code: a.exit, stdout: a.stdout, stderr: a.stderr }, st: r.st },
+      Err(x) => Hosted { output: CliOutput { exit_code: (if s.kind == "cli" then 2 else 500), stdout: "", stderr: error_message(x) ++ "\n" }, st }
+    })
+  }
+
+def unservable(ss: Seq[Source]) -> Option[CliOutput] =
+  match load_sources(ss) {
+    Err(msg) => Some(CliOutput { exit_code: 2, stdout: "", stderr: msg }),
+    Ok(p) => (if p.wire.any(s => s.kind == "http") then None else Some(no_surface(ss, "http ")))
+  }
+
 def exec_sources(ss: Seq[Source], store: String, args: Seq[String]) -> Execd =
   match load_sources(ss) {
     Err(msg) => Execd { output: CliOutput { exit_code: 2, stdout: "", stderr: msg }, store },
-    Ok(p) => (match p.cli {
-      None => Execd { output: CliOutput { exit_code: 2, stdout: "", stderr: static_message(ss[0].path, NoSurface(join_sep(parse_sources(ss, 0, []).unwrap()[0].header.path, "."))) }, store },
+    Ok(p) => (match p.wire {
+      None => Execd { output: no_surface(ss, ""), store },
       Some(s) => (match serve(p, s, replayed(p, s, p.initial, split_lines(store), 0), args).answer {
-        Ok(a) => Execd { output: CliOutput { exit_code: a.exit, stdout: a.stdout, stderr: a.stderr }, store: store ++ store_line(args) },
+        Ok(a) => Execd { output: (if s.kind == "cli" then CliOutput { exit_code: a.exit, stdout: a.stdout, stderr: a.stderr } else CliOutput { exit_code: 0, stdout: http_text(a.exit, a.stdout) ++ "\n", stderr: "" }), store: store ++ store_line(args) },
         Err(x) => Execd { output: CliOutput { exit_code: 2, stdout: "", stderr: error_message(x) ++ "\n" }, store }
       })
     })
@@ -299,58 +323,101 @@ def drawn_usage(pool: Seq[String], ws: Seq[Word], i: Nat, seed: Nat, acc: Seq[St
   else if !ws[i].param then drawn_usage(pool, ws, i + 1, seed, acc ++ [ws[i].text])
   else match drawn_words(pool, (if ws[i].rest then 1 + roll(seed, 2) else 1), next_seed(seed), []) { d => drawn_usage(pool, ws, i + 1, d.seed, acc ++ d.args) })
 
-def drawn_call(p: Program, s: Surface, seed: Nat) -> Drawn =
+def path_pool(p: Program) -> Seq[String] =
+  match arg_pool(p).filter(w => w != "" && w.chars.all(c => is_alpha(c) || is_digit(c) || c == "-")) { ws => (if ws.len == 0 then ["a"] else ws) }
+
+def drawn_call(p: Program, s: Surface, heard: Seq[String], seed: Nat) -> Drawn =
   match roll(seed, s.commands.len + 1) {
-    k => (if k == s.commands.len then drawn_words(arg_pool(p), 1, next_seed(seed), []) else drawn_usage(arg_pool(p), words(s.commands[k].usage), 0, next_seed(seed), []))
+    k => (if k == s.commands.len then stray(p, s, next_seed(seed))
+      else drawn_command(p, s, s.commands[k], (if roll(next_seed(seed), 2) == 0 then heard else []), next_seed(next_seed(seed))))
   }
+
+def stray(p: Program, s: Surface, seed: Nat) -> Drawn =
+  (if s.kind == "cli" then drawn_words(arg_pool(p), 1, seed, [])
+  else match drawn_words(path_pool(p), 1, seed, []) { d => Drawn { args: [methods[roll(d.seed, methods.len)], "/" ++ d.args[0]], seed: next_seed(d.seed) } })
+
+def drawn_command(p: Program, s: Surface, c: Command, heard: Seq[String], seed: Nat) -> Drawn =
+  (if s.kind == "cli" then drawn_usage((if heard.len > 0 then heard else arg_pool(p)), words(c.usage), 0, seed, [])
+  else match drawn_usage((if heard.len > 0 then heard else path_pool(p)), route_words(c.usage), 0, seed, []) {
+    d => with_body(p, c, Drawn { args: [d.args[0], "/" ++ join_sep(d.args.slice(1, d.args.len), "/")], seed: d.seed })
+  })
+
+def with_body(p: Program, c: Command, d: Drawn) -> Drawn =
+  match c.body {
+    None => d,
+    Some(b) => (if roll(d.seed, 4) == 0 then Drawn { args: d.args ++ [arg_pool(p)[roll(next_seed(d.seed), arg_pool(p).len)]], seed: next_seed(next_seed(d.seed)) }
+      else match body_value(p, b.ty, next_seed(d.seed), 8) {
+        g => Drawn { args: d.args ++ [(if g.ok then value_json(g.value).map(j => json_text(j)).get_or("null") else "null")], seed: g.seed }
+      })
+  }
+
+def body_value(p: Program, t: TypeRef, seed: Nat, tries: Nat) -> Draw[Value] =
+  match gen(p, t, 2, seed) { g => (if g.ok || tries == 0 then g else body_value(p, t, next_seed(g.seed), tries - 1)) }
+
+def answer_words(cs: Seq[String], i: Nat, cur: String, acc: Seq[String]) -> Seq[String] =
+  (if i >= cs.len then (if cur == "" then acc else acc ++ [cur])
+  else if is_alpha(cs[i]) || is_digit(cs[i]) || cs[i] == "-" then answer_words(cs, i + 1, cur ++ cs[i], acc)
+  else answer_words(cs, i + 1, "", (if cur == "" then acc else acc ++ [cur])))
 
 record Trace
   calls: Seq[Seq[String]]
   seed: Nat
 
-def drawn_trace(p: Program, s: Surface, n: Nat, seed: Nat, acc: Seq[Seq[String]]) -> Trace =
-  if n == 0 then Trace { calls: acc, seed } else match drawn_call(p, s, seed) { d => drawn_trace(p, s, n - 1, d.seed, acc ++ [d.args]) }
+def drawn_trace(p: Program, s: Surface, n: Nat, seed: Nat, st: Map[String, Value], heard: Seq[String], acc: Seq[Seq[String]]) -> Trace =
+  (if n == 0 then Trace { calls: acc, seed }
+  else match drawn_call(p, s, heard, seed) {
+    d => (match hosted(p, s, st, d.args) { h => drawn_trace(p, s, n - 1, d.seed, h.st, distinct(heard ++ answer_words(h.output.stdout.chars, 0, "", []), 0, []), acc ++ [d.args]) })
+  })
 
 def drawn_traces(p: Program, s: Surface, n: Nat, seed: Nat, acc: Seq[Seq[Seq[String]]]) -> Seq[Seq[Seq[String]]] =
-  if n == 0 then acc else match drawn_trace(p, s, 1 + roll(seed, gate_calls), next_seed(seed), []) { t => drawn_traces(p, s, n - 1, t.seed, acc ++ [t.calls]) }
+  if n == 0 then acc else match drawn_trace(p, s, 1 + roll(seed, gate_calls), next_seed(seed), p.initial, [], []) { t => drawn_traces(p, s, n - 1, t.seed, acc ++ [t.calls]) }
 
 record Plan
+  kind: String
   explored: String
   traces: Seq[Seq[Seq[String]]]
   wants: Seq[Seq[CliOutput]]
 
-def wanted(ss: Seq[Source], trace: Seq[Seq[String]], i: Nat, store: String, acc: Seq[CliOutput]) -> Seq[CliOutput] =
-  if i >= trace.len then acc else match exec_sources(ss, store, trace[i]) { e => wanted(ss, trace, i + 1, e.store, acc ++ [e.output]) }
+def heard(k: String, o: CliOutput) -> CliOutput = if k == "http" then CliOutput { ..o, stderr: "" } else o
 
-def planned(ss: Seq[Source], explored: String, traces: Seq[Seq[Seq[String]]]) -> Plan = Plan { explored, traces, wants: traces.map(t => wanted(ss, t, 0, "", [])) }
+def wanted(p: Program, s: Surface, trace: Seq[Seq[String]], i: Nat, st: Map[String, Value], acc: Seq[CliOutput]) -> Seq[CliOutput] =
+  if i >= trace.len then acc else match hosted(p, s, st, trace[i]) { h => wanted(p, s, trace, i + 1, h.st, acc ++ [heard(s.kind, h.output)]) }
+
+def planned(p: Program, s: Surface, explored: String, traces: Seq[Seq[Seq[String]]]) -> Plan =
+  Plan { kind: s.kind, explored, traces, wants: traces.map(t => wanted(p, s, t, 0, p.initial, [])) }
 
 def gate_plan(ss: Seq[Source]) -> Result[Plan, CliOutput] =
   match load_sources(ss) {
     Err(msg) => Err(CliOutput { exit_code: 2, stdout: "", stderr: msg }),
-    Ok(p) => (match p.cli {
-      None => Err(exec_sources(ss, "", []).output),
+    Ok(p) => (match p.wire {
+      None => Err(no_surface(ss, "")),
       Some(s) => (match explore_report(tried(p), explore(p)) {
-        e => (if e.exit_code != 0 then Err(e) else Ok(planned(ss, e.stdout, drawn_traces(p, s, gate_traces, 0, []))))
+        e => (if e.exit_code != 0 then Err(e) else Ok(planned(p, s, e.stdout, drawn_traces(p, s, gate_traces, 0, []))))
       })
     })
   }
 
-def arg_text(a: String) -> String = if a != "" && a.chars.all(c => is_alpha(c) || is_digit(c) || c == "-") then a else quote(a)
+def canonical_text(t: String) -> String = match parse_json(t) { Some(j) => json_text(canonical(j)), None => t }
 
-def reply_text(o: CliOutput) -> String = "exit " ++ nat_text(o.exit_code) ++ ", stdout " ++ quote(o.stdout) ++ ", stderr " ++ quote(o.stderr)
+def seen(k: String, o: CliOutput) -> CliOutput = if k == "http" then CliOutput { exit_code: o.exit_code, stdout: canonical_text(o.stdout), stderr: "" } else o
+
+def arg_text(a: String) -> String = if a != "" && a.chars.all(c => is_alpha(c) || is_digit(c) || c == "-" || c == "/") then a else quote(a)
+
+def reply_text(k: String, o: CliOutput) -> String =
+  if k == "http" then http_text(o.exit_code, o.stdout) else "exit " ++ nat_text(o.exit_code) ++ ", stdout " ++ quote(o.stdout) ++ ", stderr " ++ quote(o.stderr)
 
 record Difference
   calls: Nat
   text: String
 
-def differing(trace: Seq[Seq[String]], want: Seq[CliOutput], got: Seq[CliOutput], i: Nat) -> Option[Difference] =
+def differing(k: String, trace: Seq[Seq[String]], want: Seq[CliOutput], got: Seq[CliOutput], i: Nat) -> Option[Difference] =
   (if i >= want.len then None
-  else if i < got.len && got[i] == want[i] then differing(trace, want, got, i + 1)
+  else if i < got.len && seen(k, got[i]) == want[i] then differing(k, trace, want, got, i + 1)
   else Some(Difference { calls: i + 1, text: join(trace.slice(0, i + 1).map(a => "  $ " ++ join_sep(a.map(x => arg_text(x)), " ") ++ "\n"))
-    ++ "  want " ++ reply_text(want[i]) ++ "\n  got  " ++ (if i < got.len then reply_text(got[i]) else "nothing") ++ "\n" }))
+    ++ "  want " ++ reply_text(k, want[i]) ++ "\n  got  " ++ (if i < got.len then reply_text(k, seen(k, got[i])) else "nothing") ++ "\n" }))
 
 def gate_verdict(plan: Plan, got: Seq[Seq[CliOutput]]) -> CliOutput =
-  let found = flat(upto(0, plan.traces.len).map(i => differing(plan.traces[i], plan.wants[i], got.get(i).get_or([]), 0).map(d => [d]).get_or([])))
+  let found = flat(upto(0, plan.traces.len).map(i => differing(plan.kind, plan.traces[i], plan.wants[i], got.get(i).get_or([]), 0).map(d => [d]).get_or([])))
   let summary = "gate: traces " ++ nat_text(plan.traces.len) ++ ", differ: " ++ nat_text(found.len) ++ "\n"
   (if found.len == 0 then CliOutput { exit_code: 0, stdout: plan.explored ++ summary, stderr: "" }
   else CliOutput { exit_code: 1, stdout: plan.explored ++ "differs on\n" ++ found.filter(d => found.all(e => d.calls <= e.calls))[0].text ++ summary, stderr: "" })
@@ -799,15 +866,150 @@ example arguments_that_do_not_decode_get_their_reply
 
 example surfaces_are_checked_before_they_run
   check exec_sources(one("m.ju", "module m\n"), "", []).output.stderr == "error[E317] m.ju: module m has no surface to run\n"
-  check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"<x> go\"\n    call x\n    on _ => exit 0\n"), "", []).output.stderr == "error[E316] m.ju: command usage \"<x> go\" is malformed\n"
+  check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"<x> go\"\n    call x\n    on _ => exit 0\n"), "", []).output.stderr == "error[E316] m.ju: usage \"<x> go\" is malformed\n"
   check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"go <xs...> <y>\"\n    call y\n    on _ => exit 0\n"), "", []).output.exit_code == 2
   check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"go\"\n    call y\n    on _ => exit 0\n"), "", []).output.stderr == "error[E315] m.ju: surface m uses unknown name y\n"
   check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"go <xs...> to <y>\"\n    call xs ++ [y]\n    on v => exit v.len\n"), "", ["go", "a", "b", "to", "c"]).output.exit_code == 3
   check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"go <xs...> to <y>\"\n    call xs ++ [y]\n    on v => exit v.len\n"), "", ["go", "to", "c"]).output.exit_code == 64
   check exec_sources(one("m.ju", "module m\nsurface cli m\n  command \"go\"\n    call 300\n    on v => exit v\n"), "", ["go"]).output.stderr == "error[E425] exit code 300 is not in 0..255\n"
 
+const tictactoe_src: String = lines([
+  "module tictactoe",
+  "",
+  "type Square = Nat where self < 9",
+  "",
+  "enum Player { X, O }",
+  "",
+  "record Move",
+  "  player: Player",
+  "  square: Square",
+  "",
+  "enum Status { XToMove, OToMove, XWon, OWon, Drawn }",
+  "",
+  "enum Refusal { GameOver, NotYourTurn, SquareTaken }",
+  "",
+  "record Board",
+  "  moves: Seq[Move]",
+  "  status: Status",
+  "",
+  "state durable",
+  "  games: Seq[Seq[Move]] = []",
+  "",
+  "const rows: Seq[Seq[Nat]] = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]]",
+  "",
+  "def won(ms: Seq[Move], p: Player) -> Bool = rows.any(r => r.all(q => ms.any(m => m.square == q && m.player == p)))",
+  "",
+  "def status(ms: Seq[Move]) -> Status =",
+  "  (if won(ms, X) then XWon",
+  "  else if won(ms, O) then OWon",
+  "  else if ms.len == 9 then Drawn",
+  "  else if ms.len % 2 == 0 then XToMove",
+  "  else OToMove)",
+  "",
+  "def to_move(ms: Seq[Move]) -> Player = if ms.len % 2 == 0 then X else O",
+  "",
+  "def digits(cs: Seq[String], i: Nat, acc: Nat) -> Nat =",
+  "  if i >= cs.len then acc else digits(cs, i + 1, acc * 10 + \"0123456789\".chars.index_of(cs[i]).unwrap())",
+  "",
+  "def nat_of(t: String) -> Option[Nat] = if t == \"\" || !t.chars.all(c => c >= \"0\" && c <= \"9\") then None else Some(digits(t.chars, 0, 0))",
+  "",
+  "action new_game() -> Nat",
+  "  otherwise =>",
+  "    games' = games ++ [[]]",
+  "    games.len",
+  "",
+  "query board(g: Nat) -> Option[Board]",
+  "  when g >= games.len => None",
+  "  otherwise => Some(Board { moves: games[g], status: status(games[g]) })",
+  "",
+  "action play(g: Nat, m: Move) -> Option[Result[Status, Refusal]]",
+  "  when g >= games.len => None",
+  "  when status(games[g]) != XToMove && status(games[g]) != OToMove => Some(Err(GameOver))",
+  "  when m.player != to_move(games[g]) => Some(Err(NotYourTurn))",
+  "  when games[g].any(x => x.square == m.square) => Some(Err(SquareTaken))",
+  "  otherwise =>",
+  "    games' = games.slice(0, g) ++ [games[g] ++ [m]] ++ games.slice(g + 1, games.len)",
+  "    Some(Ok(status(games[g] ++ [m])))",
+  "",
+  "invariant turns_alternate: games.all(ms => ms.filter(m => m.player == X).len == (ms.len + 1) / 2)",
+  "",
+  "invariant squares_are_played_once: games.all(ms => ms.all(m => ms.filter(x => x.square == m.square).len == 1))",
+  "",
+  "surface http tictactoe",
+  "  route \"POST /games\"",
+  "    call new_game()",
+  "    on g => 201 json g",
+  "  route \"GET /games/{game}\"",
+  "    let Some(g) = nat_of(game)",
+  "      else None => 404",
+  "    call board(g)",
+  "    on Some(b) => 200 json b",
+  "    on None => 404",
+  "  route \"POST /games/{game}/moves\"",
+  "    body json Move",
+  "      else 400 json \"bad move\"",
+  "    let Some(g) = nat_of(game)",
+  "      else None => 404",
+  "    call play(g, body)",
+  "    on Some(Ok(s)) => 200 json s",
+  "    on Some(Err(r)) => 422 json r",
+  "    on None => 404"
+])
+
+def tictactoe(store: String, args: Seq[String]) -> Execd = exec_sources(one("tictactoe.ju", tictactoe_src), store, args)
+
+example routes_answer_with_a_status_and_json
+  check tictactoe("", ["POST", "/games"]) == Execd { output: CliOutput { exit_code: 0, stdout: "201 0\n", stderr: "" }, store: "\"POST\" \"/games\"\n" }
+  check tictactoe("\"POST\" \"/games\"\n", ["POST", "/games/0/moves", "{\"square\": 4, \"player\": \"X\"}"]).output.stdout == "200 \"OToMove\"\n"
+  check tictactoe("\"POST\" \"/games\"\n", ["POST", "/games/0/moves", "{\"player\":\"O\",\"square\":4}"]).output.stdout == "422 \"NotYourTurn\"\n"
+  check tictactoe("\"POST\" \"/games\"\n", ["POST", "/games/0/moves", "{\"player\":\"X\",\"square\":9}"]).output.stdout == "400 \"bad move\"\n"
+  check tictactoe("\"POST\" \"/games\"\n", ["GET", "/games/0"]).output.stdout == "200 {\"moves\":[],\"status\":\"XToMove\"}\n"
+  check tictactoe("", ["GET", "/games/x"]).output.stdout == "404\n"
+  check tictactoe("", ["DELETE", "/games"]).output.stdout == "404\n"
+
+const json_src: String = "module m\nenum Shape { Dot, Circle(Nat), Box(Nat, Nat) }\nrecord Tag\n  name: String\n  note: Option[String]\nsurface http m\n  route \"PUT /s\"\n    body json Seq[Shape]\n    call body\n    on v => 200 json v\n  route \"PUT /t\"\n    body json Map[String, Tag]\n    call body\n    on v => 200 json v\n"
+
+def put_json(path: String, text: String) -> String = exec_sources(one("m.ju", json_src), "", ["PUT", path, text]).output.stdout
+
+example json_bodies_follow_their_type
+  check put_json("/s", "[\"Dot\", {\"Circle\": 2}, {\"Box\": [1, 2]}]") == "200 [\"Dot\",{\"Circle\":2},{\"Box\":[1,2]}]\n"
+  check put_json("/s", "[{\"Circle\": -2}]") == "400\n"
+  check put_json("/s", "[\"Circle\"]") == "400\n"
+  check put_json("/s", "[{\"Box\": [1]}]") == "400\n"
+  check put_json("/t", "{\"a\": {\"name\": \"x\", \"extra\": 1}}") == "200 {\"a\":{\"name\":\"x\",\"note\":null}}\n"
+  check put_json("/t", "{\"a\": {\"note\": \"x\"}}") == "400\n"
+  check put_json("/t", "{") == "400\n"
+
+example routes_are_checked_before_they_run
+  check exec_sources(one("m.ju", "module m\nsurface http m\n  route \"FETCH /x\"\n    call 1\n    on _ => 200\n"), "", []).output.stderr == "error[E316] m.ju: usage \"FETCH /x\" is malformed\n"
+  check exec_sources(one("m.ju", "module m\nsurface http m\n  route \"GET x\"\n    call 1\n    on _ => 200\n"), "", []).output.exit_code == 2
+  check exec_sources(one("m.ju", "module m\nsurface http m\n  route \"GET /x y\"\n    call 1\n    on _ => 200\n"), "", []).output.exit_code == 2
+  check exec_sources(one("m.ju", "module m\nsurface http m\n  route \"GET /x\"\n    body json Thing\n    call 1\n    on _ => 200\n"), "", []).output.stderr == "error[E302] m.ju: unknown type Thing\n"
+  check exec_sources(one("m.ju", "module m\nsurface http m\n  route \"GET /x\"\n    call 99\n    on v => v\n"), "", ["GET", "/x"]).output.stderr == "error[E426] status 99 is not in 100..599\n"
+  check unservable(one("tally.ju", tally_src)) == Some(CliOutput { exit_code: 2, stdout: "", stderr: "error[E317] tally.ju: module tally has no http surface to serve\n" })
+  check unservable(one("tictactoe.ju", tictactoe_src)) == None
+
+example a_server_keeps_its_state_between_requests
+  let p = load_sources(one("tictactoe.ju", tictactoe_src)).unwrap()
+  let h = hosted(p, p.wire.unwrap(), p.initial, ["POST", "/games"])
+  check h.output == CliOutput { exit_code: 201, stdout: "0", stderr: "" }
+  check hosted(p, p.wire.unwrap(), h.st, ["POST", "/games"]).output.stdout == "1"
+
+example the_gate_compares_json_not_its_spelling
+  let p = load_sources(one("tictactoe.ju", tictactoe_src)).unwrap()
+  let plan = planned(p, p.wire.unwrap(), "", [[["POST", "/games"], ["GET", "/games/0"]]])
+  check gate_verdict(plan, [[CliOutput { exit_code: 201, stdout: " 0 ", stderr: "" }, CliOutput { exit_code: 200, stdout: "{\"status\": \"XToMove\", \"moves\": []}", stderr: "log" }]]).exit_code == 0
+  check gate_verdict(plan, [[CliOutput { exit_code: 201, stdout: "0", stderr: "" }, CliOutput { exit_code: 200, stdout: "{}", stderr: "" }]]).stdout == "differs on\n  $ POST /games\n  $ GET /games/0\n  want 200 {\"moves\":[],\"status\":\"XToMove\"}\n  got  200 {}\ngate: traces 1, differ: 1\n"
+
+example the_gate_draws_requests_from_the_routes
+  let plan = gate_plan(one("tictactoe.ju", tictactoe_src)).unwrap().traces
+  check plan.all(t => t.all(a => (a.len == 2 || a.len == 3) && methods.contains(a[0]) && a[1].chars[0] == "/"))
+  check plan.any(t => t.any(a => a.len == 3 && parse_json(a[2]).is_some)) && plan.any(t => t.any(a => a.len == 3 && parse_json(a[2]).is_none))
+  check plan.any(t => t.any(a => a == ["POST", "/games"]))
+
 example the_gate_compares_every_call_with_the_spec
-  let plan = planned(one("tally.ju", tally_src), "", [[["add", "3"], ["runs"]]])
+  let p = load_sources(one("tally.ju", tally_src)).unwrap()
+  let plan = planned(p, p.wire.unwrap(), "", [[["add", "3"], ["runs"]]])
   check gate_verdict(plan, [[CliOutput { exit_code: 0, stdout: "total 3\n", stderr: "" }, CliOutput { exit_code: 1, stdout: "", stderr: "" }]]) == CliOutput { exit_code: 0, stdout: "gate: traces 1, differ: 0\n", stderr: "" }
   check gate_verdict(plan, [[CliOutput { exit_code: 0, stdout: "total 3\n", stderr: "" }, CliOutput { exit_code: 0, stdout: "1", stderr: "" }]]).stdout == "differs on\n  $ add 3\n  $ runs\n  want exit 1, stdout \"\", stderr \"\"\n  got  exit 0, stdout \"1\", stderr \"\"\ngate: traces 1, differ: 1\n"
   check gate_verdict(plan, []).exit_code == 1

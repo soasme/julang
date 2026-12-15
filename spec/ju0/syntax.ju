@@ -67,10 +67,13 @@ enum Durability { Volatile, Durable }
 
 enum OpKind { ActionOp, QueryOp }
 
+record Part
+  name: String
+  value: Expr
+
 record Reply
-  exit: Expr
-  stdout: Option[Expr]
-  stderr: Option[Expr]
+  code: Expr
+  parts: Seq[Part]
 
 record OnArm
   pattern: Pattern
@@ -81,8 +84,13 @@ record CommandLet
   expr: Expr
   fallback: Option[OnArm]
 
+record JsonBody
+  ty: TypeRef
+  fallback: Option[Reply]
+
 record Command
   usage: String
+  body: Option[JsonBody]
   lets: Seq[CommandLet]
   call: Expr
   arms: Seq[OnArm]
@@ -102,7 +110,7 @@ enum Item {
   IUses(Seq[Param]),
   IDeclared(String, Seq[String], Seq[Param], TypeRef, Expr),
   ITheorem(String, Expr),
-  ISurface(String, Seq[Command], Option[Reply])
+  ISurface(String, String, Seq[Command], Option[Reply])
 }
 
 record Header
@@ -216,18 +224,26 @@ def emit_type_params(ns: Seq[String]) -> Seq[TokenKind] =
 def emit_named(word: String, v: NamedExpr) -> Seq[TokenKind] =
   line([kw(word), TIdent(v.name), sym(":")] ++ emit_expr(v.expr))
 
-def emit_reply(r: Reply) -> Seq[TokenKind] =
-  ([TIdent("exit")] ++ emit_expr(r.exit)
-    ++ (match r.stdout { Some(e) => [TIdent("stdout")] ++ emit_expr(e), None => [] })
-    ++ (match r.stderr { Some(e) => [TIdent("stderr")] ++ emit_expr(e), None => [] }))
+def reply_lead(k: String) -> Seq[TokenKind] = if k == "cli" then [TIdent("exit")] else []
 
-def emit_on(a: OnArm) -> Seq[TokenKind] = emit_pattern(a.pattern) ++ [sym("=>")] ++ emit_reply(a.reply)
+def part_names(k: String) -> Seq[String] = if k == "cli" then ["stdout", "stderr"] else ["json"]
 
-def emit_command_let(l: CommandLet) -> Seq[TokenKind] =
-  [kw("let")] ++ emit_pattern(l.pattern) ++ [sym("=")] ++ emit_expr(l.expr) ++ (match l.fallback { Some(a) => block([line([kw("else")] ++ emit_on(a))]), None => [TNewline] })
+def entry_word(k: String) -> String = if k == "cli" then "command" else "route"
 
-def emit_command(c: Command) -> Seq[TokenKind] =
-  [kw("command"), TStr(c.usage)] ++ block(c.lets.map(l => emit_command_let(l)) ++ [line([TIdent("call")] ++ emit_expr(c.call))] ++ c.arms.map(a => line([TIdent("on")] ++ emit_on(a))))
+def emit_reply(k: String, r: Reply) -> Seq[TokenKind] = reply_lead(k) ++ emit_expr(r.code) ++ concat(r.parts.map(x => [TIdent(x.name)] ++ emit_expr(x.value)))
+
+def emit_on(k: String, a: OnArm) -> Seq[TokenKind] = emit_pattern(a.pattern) ++ [sym("=>")] ++ emit_reply(k, a.reply)
+
+def emit_else(k: String, r: Option[Reply]) -> Seq[TokenKind] = match r { Some(x) => block([line([kw("else")] ++ emit_reply(k, x))]), None => [TNewline] }
+
+def emit_command_let(k: String, l: CommandLet) -> Seq[TokenKind] =
+  [kw("let")] ++ emit_pattern(l.pattern) ++ [sym("=")] ++ emit_expr(l.expr) ++ (match l.fallback { Some(a) => block([line([kw("else")] ++ emit_on(k, a))]), None => [TNewline] })
+
+def emit_body_decl(k: String, b: Option[JsonBody]) -> Seq[Seq[TokenKind]] =
+  match b { Some(x) => [[TIdent("body"), TIdent("json")] ++ emit_type(x.ty) ++ emit_else(k, x.fallback)], None => [] }
+
+def emit_command(k: String, c: Command) -> Seq[TokenKind] =
+  [kw(entry_word(k)), TStr(c.usage)] ++ block(emit_body_decl(k, c.body) ++ c.lets.map(l => emit_command_let(k, l)) ++ [line([TIdent("call")] ++ emit_expr(c.call))] ++ c.arms.map(a => line([TIdent("on")] ++ emit_on(k, a))))
 
 def emit_item(i: Item) -> Seq[TokenKind] =
   match i {
@@ -245,7 +261,7 @@ def emit_item(i: Item) -> Seq[TokenKind] =
     IUses(ps) => line([kw("uses")] ++ emit_param_list(ps)),
     IDeclared(n, tps, ps, t, e) => [kw("def"), TIdent(n)] ++ emit_type_params(tps) ++ emit_params(ps) ++ [sym("->")] ++ emit_type(t) ++ block([line([kw("ensures")] ++ emit_expr(e))]),
     ITheorem(n, e) => [kw("theorem"), TIdent(n), sym(":")] ++ block([line(emit_expr(e))]),
-    ISurface(n, cs, other) => [kw("surface"), TIdent("cli"), TIdent(n)] ++ block(cs.map(c => emit_command(c)) ++ (match other { Some(r) => [line([kw("otherwise"), sym("=>")] ++ emit_reply(r))], None => [] }))
+    ISurface(k, n, cs, other) => [kw("surface"), TIdent(k), TIdent(n)] ++ block(cs.map(c => emit_command(k, c)) ++ (match other { Some(r) => [line([kw("otherwise"), sym("=>")] ++ emit_reply(k, r))], None => [] }))
   }
 
 def emit_header(h: Header) -> Seq[TokenKind] =
@@ -365,13 +381,20 @@ def wf_arms(arms: Seq[Arm]) -> Bool =
     && arms.slice(0, arms.len - 1).all(a => a.guard.is_some)
     && arms.all(a => a.guard.all(g => prec(g) >= 2 && wf_expr(g)) && wf_body(a.body, true)))
 
-def wf_reply(r: Reply) -> Bool = wf_expr(r.exit) && r.stdout.all(e => wf_expr(e)) && r.stderr.all(e => wf_expr(e))
+def in_order(xs: Seq[String], ys: Seq[String]) -> Bool =
+  (if xs.len == 0 then true
+  else if ys.len == 0 then false
+  else if xs[0] == ys[0] then in_order(xs.slice(1, xs.len), ys.slice(1, ys.len))
+  else in_order(xs, ys.slice(1, ys.len)))
 
-def wf_on(a: OnArm) -> Bool = wf_pattern(a.pattern) && wf_reply(a.reply)
+def wf_reply(k: String, r: Reply) -> Bool = wf_expr(r.code) && in_order(r.parts.map(x => x.name), part_names(k)) && r.parts.all(x => wf_expr(x.value))
 
-def wf_command(c: Command) -> Bool =
-  (c.lets.all(l => wf_pattern(l.pattern) && wf_expr(l.expr) && l.fallback.all(a => wf_on(a)))
-    && wf_expr(c.call) && c.arms.len >= 1 && c.arms.all(a => wf_on(a)))
+def wf_on(k: String, a: OnArm) -> Bool = wf_pattern(a.pattern) && wf_reply(k, a.reply)
+
+def wf_command(k: String, c: Command) -> Bool =
+  ((k == "http" || c.body.is_none) && c.body.all(b => wf_type(b.ty) && b.fallback.all(r => wf_reply(k, r)))
+    && c.lets.all(l => wf_pattern(l.pattern) && wf_expr(l.expr) && l.fallback.all(a => wf_on(k, a)))
+    && wf_expr(c.call) && c.arms.len >= 1 && c.arms.all(a => wf_on(k, a)))
 
 def wf_item(i: Item) -> Bool =
   match i {
@@ -389,7 +412,7 @@ def wf_item(i: Item) -> Bool =
     IUses(ps) => ps.len >= 1 && wf_params(ps),
     IDeclared(n, tps, ps, t, e) => lower(n) && tps.all(x => upper(x)) && wf_params(ps) && wf_type(t) && wf_expr(e),
     ITheorem(n, e) => lower(n) && wf_expr(e),
-    ISurface(n, cs, other) => lower(n) && cs.len >= 1 && cs.all(c => wf_command(c)) && other.all(r => wf_reply(r))
+    ISurface(k, n, cs, other) => (k == "cli" || k == "http") && lower(n) && cs.len >= 1 && cs.all(c => wf_command(k, c)) && other.all(r => wf_reply(k, r))
   }
 
 def wf_header(h: Header) -> Bool =
@@ -649,56 +672,72 @@ def p_arms(ts: Seq[Token], c: Cursor, acc: Seq[Arm]) -> Parsed[Seq[Arm]] =
   else Parsed { value: acc, next: if acc.len == 0 then fail(c) else c })
 
 def p_surface(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
-  let n = p_lower(ts, expect(ts, c, TIdent("cli")))
-  let cs = p_commands(ts, block_start(ts, n.next), [])
+  let k = ident_text(peek(ts, c))
+  let n = p_lower(ts, (if k == "cli" || k == "http" then forward(c, 1) else fail(c)))
+  let cs = p_commands(ts, k, block_start(ts, n.next), [])
   let other = peek(ts, cs.next) == kw("otherwise")
-  let r = p_reply(ts, expect(ts, forward(cs.next, 1), sym("=>")))
-  (if other then Parsed { value: ISurface(n.value, cs.value, Some(r.value)), next: expect(ts, expect(ts, r.next, TNewline), TDedent) }
-  else Parsed { value: ISurface(n.value, cs.value, None), next: expect(ts, cs.next, TDedent) })
+  let r = p_reply(ts, k, expect(ts, forward(cs.next, 1), sym("=>")))
+  (if other then Parsed { value: ISurface(k, n.value, cs.value, Some(r.value)), next: expect(ts, expect(ts, r.next, TNewline), TDedent) }
+  else Parsed { value: ISurface(k, n.value, cs.value, None), next: expect(ts, cs.next, TDedent) })
 
-def p_commands(ts: Seq[Token], c: Cursor, acc: Seq[Command]) -> Parsed[Seq[Command]] =
-  let cmd = p_command(ts, expect(ts, c, kw("command")))
+def p_commands(ts: Seq[Token], k: String, c: Cursor, acc: Seq[Command]) -> Parsed[Seq[Command]] =
+  let cmd = p_command(ts, k, expect(ts, c, kw(entry_word(k))))
   let all = acc ++ [cmd.value]
-  (if peek(ts, cmd.next) == kw("command") then p_commands(ts, cmd.next, all) else Parsed { value: all, next: cmd.next })
+  (if peek(ts, cmd.next) == kw(entry_word(k)) then p_commands(ts, k, cmd.next, all) else Parsed { value: all, next: cmd.next })
 
-def p_command(ts: Seq[Token], c: Cursor) -> Parsed[Command] =
+def p_command(ts: Seq[Token], k: String, c: Cursor) -> Parsed[Command] =
   let usage = (match peek(ts, c) { TStr(s) => s, _ => "" })
-  let lets = p_command_lets(ts, block_start(ts, expect(ts, c, TStr(usage))), [])
+  let b = p_body_decl(ts, k, block_start(ts, expect(ts, c, TStr(usage))))
+  let lets = p_command_lets(ts, k, b.next, [])
   let call = p_expr(ts, expect(ts, lets.next, TIdent("call")), true)
-  let arms = p_ons(ts, expect(ts, call.next, TNewline), [])
-  Parsed { value: Command { usage, lets: lets.value, call: call.value, arms: arms.value }, next: expect(ts, arms.next, TDedent) }
+  let arms = p_ons(ts, k, expect(ts, call.next, TNewline), [])
+  Parsed { value: Command { usage, body: b.value, lets: lets.value, call: call.value, arms: arms.value }, next: expect(ts, arms.next, TDedent) }
 
-def p_command_lets(ts: Seq[Token], c: Cursor, acc: Seq[CommandLet]) -> Parsed[Seq[CommandLet]] =
+def p_body_decl(ts: Seq[Token], k: String, c: Cursor) -> Parsed[Option[JsonBody]] =
+  (if k != "http" || peek(ts, c) != TIdent("body") then Parsed { value: None, next: c }
+  else match p_type(ts, expect(ts, forward(c, 1), TIdent("json"))) {
+    t => (match p_else(ts, k, expect(ts, t.next, TNewline)) { r => Parsed { value: Some(JsonBody { ty: t.value, fallback: r.value }), next: r.next } })
+  })
+
+def p_else(ts: Seq[Token], k: String, c: Cursor) -> Parsed[Option[Reply]] =
+  (if peek(ts, c) != TIndent then Parsed { value: None, next: c }
+  else match p_reply(ts, k, expect(ts, forward(c, 1), kw("else"))) {
+    r => Parsed { value: Some(r.value), next: expect(ts, expect(ts, r.next, TNewline), TDedent) }
+  })
+
+def p_command_lets(ts: Seq[Token], k: String, c: Cursor, acc: Seq[CommandLet]) -> Parsed[Seq[CommandLet]] =
   (if peek(ts, c) != kw("let") then Parsed { value: acc, next: c }
-  else match p_command_let(ts, forward(c, 1)) { l => p_command_lets(ts, l.next, acc ++ [l.value]) })
+  else match p_command_let(ts, k, forward(c, 1)) { l => p_command_lets(ts, k, l.next, acc ++ [l.value]) })
 
-def p_command_let(ts: Seq[Token], c: Cursor) -> Parsed[CommandLet] =
+def p_command_let(ts: Seq[Token], k: String, c: Cursor) -> Parsed[CommandLet] =
   let p = p_pattern(ts, c)
   let e = p_expr(ts, expect(ts, p.next, sym("=")), true)
   let next = expect(ts, e.next, TNewline)
   let guarded = peek(ts, next) == TIndent
-  let a = p_on(ts, expect(ts, forward(next, 1), kw("else")))
+  let a = p_on(ts, k, expect(ts, forward(next, 1), kw("else")))
   (if guarded then Parsed { value: CommandLet { pattern: p.value, expr: e.value, fallback: Some(a.value) }, next: expect(ts, expect(ts, a.next, TNewline), TDedent) }
   else Parsed { value: CommandLet { pattern: p.value, expr: e.value, fallback: None }, next })
 
-def p_ons(ts: Seq[Token], c: Cursor, acc: Seq[OnArm]) -> Parsed[Seq[OnArm]] =
-  let a = p_on(ts, expect(ts, c, TIdent("on")))
+def p_ons(ts: Seq[Token], k: String, c: Cursor, acc: Seq[OnArm]) -> Parsed[Seq[OnArm]] =
+  let a = p_on(ts, k, expect(ts, c, TIdent("on")))
   let all = acc ++ [a.value]
   let next = expect(ts, a.next, TNewline)
-  (if peek(ts, next) == TIdent("on") then p_ons(ts, next, all) else Parsed { value: all, next })
+  (if peek(ts, next) == TIdent("on") then p_ons(ts, k, next, all) else Parsed { value: all, next })
 
-def p_on(ts: Seq[Token], c: Cursor) -> Parsed[OnArm] =
+def p_on(ts: Seq[Token], k: String, c: Cursor) -> Parsed[OnArm] =
   let p = p_pattern(ts, c)
-  let r = p_reply(ts, expect(ts, p.next, sym("=>")))
+  let r = p_reply(ts, k, expect(ts, p.next, sym("=>")))
   Parsed { value: OnArm { pattern: p.value, reply: r.value }, next: r.next }
 
-def p_reply(ts: Seq[Token], c: Cursor) -> Parsed[Reply] =
-  let x = p_expr(ts, expect(ts, c, TIdent("exit")), true)
-  let has_out = peek(ts, x.next) == TIdent("stdout")
-  let o = (if has_out then p_expr(ts, forward(x.next, 1), true) else Parsed { value: EEmpty, next: x.next })
-  let has_err = peek(ts, o.next) == TIdent("stderr")
-  let e = (if has_err then p_expr(ts, forward(o.next, 1), true) else Parsed { value: EEmpty, next: o.next })
-  Parsed { value: Reply { exit: x.value, stdout: (if has_out then Some(o.value) else None), stderr: (if has_err then Some(e.value) else None) }, next: e.next }
+def p_reply(ts: Seq[Token], k: String, c: Cursor) -> Parsed[Reply] =
+  let x = p_expr(ts, (if k == "cli" then expect(ts, c, TIdent("exit")) else c), true)
+  let ps = p_parts(ts, x.next, part_names(k), [])
+  Parsed { value: Reply { code: x.value, parts: ps.value }, next: ps.next }
+
+def p_parts(ts: Seq[Token], c: Cursor, names: Seq[String], acc: Seq[Part]) -> Parsed[Seq[Part]] =
+  (if names.len == 0 then Parsed { value: acc, next: c }
+  else if peek(ts, c) != TIdent(names[0]) then p_parts(ts, c, names.slice(1, names.len), acc)
+  else match p_expr(ts, forward(c, 1), true) { e => p_parts(ts, e.next, names.slice(1, names.len), acc ++ [Part { name: names[0], value: e.value }]) })
 
 def p_example(ts: Seq[Token], c: Cursor) -> Parsed[Item] =
   let n = p_lower(ts, c)
@@ -1098,10 +1137,11 @@ const int_type: TypeRef = TypeRef { name: "Int", args: [] }
 
 const bool_type: TypeRef = TypeRef { name: "Bool", args: [] }
 
-const every_form_src: String = "module m\n  owners ju_core\n  edition 2027\n  verify standard\ntype Small = Int where self < 10\nrecord R\n  a: Int\n  invariant pos: a > 0\nenum E { A, B(Int, Seq[Int]) }\nconst k: Bool = [1].all(x => x > 0) && {}.all((a, b) => a == b)\ndef f(r: R) -> Int =\n  let y = r.a\n  match B(y, [y]) { A => 0, B(z, _) => (if z > 0 then z else -z) }\nstate volatile\n  n: Nat = 0\naction inc(by: Nat) -> Nat\n  let m = n + by\n  when m < 10 =>\n    n' = m\n    m\n  otherwise => n\nquery get() -> Nat\n  otherwise => n\ninvariant small: n < 10\nexample e\n  check f(R { a: 1 }) == 1 && !(1 !in {1, 2}) ==> {}.len == 0\n  repeat 2\n    let s = R { ..R { a: 1 }, a: 2 }\nuse a.b.{x, Y}\nuse a.c\ndef g(x: Int) -> Int\n  ensures exists y: Int: y > x\nrecord Pair[T, U]\n  a: T\n  b: U\nenum Tree[T] { Leaf, Node(T, Seq[Tree[T]]) }\ndef swap[T, U](p: Pair[T, U]) -> Pair[U, T] = Pair { a: p.b, b: p.a }\ndef same[T](x: T) -> T\n  ensures result == x\ntheorem t:\n  forall z: Seq[Int], n: Nat: z.len >= 0\nstep property up:\n  n' >= n\ndef later(x: Int) -> Int = ?decide\nuses clock: Clock, rng: Rng\nexample waits\n  advance 2\n  check true\nsurface cli tool\n  command \"add <n>\"\n    let Some(k) = nat_of(n)\n      else None => exit 64 stderr \"bad n\\n\"\n    call add(k)\n    on t => exit 0 stdout show(t)\n  otherwise => exit 64\n"
+const every_form_src: String = "module m\n  owners ju_core\n  edition 2027\n  verify standard\ntype Small = Int where self < 10\nrecord R\n  a: Int\n  invariant pos: a > 0\nenum E { A, B(Int, Seq[Int]) }\nconst k: Bool = [1].all(x => x > 0) && {}.all((a, b) => a == b)\ndef f(r: R) -> Int =\n  let y = r.a\n  match B(y, [y]) { A => 0, B(z, _) => (if z > 0 then z else -z) }\nstate volatile\n  n: Nat = 0\naction inc(by: Nat) -> Nat\n  let m = n + by\n  when m < 10 =>\n    n' = m\n    m\n  otherwise => n\nquery get() -> Nat\n  otherwise => n\ninvariant small: n < 10\nexample e\n  check f(R { a: 1 }) == 1 && !(1 !in {1, 2}) ==> {}.len == 0\n  repeat 2\n    let s = R { ..R { a: 1 }, a: 2 }\nuse a.b.{x, Y}\nuse a.c\ndef g(x: Int) -> Int\n  ensures exists y: Int: y > x\nrecord Pair[T, U]\n  a: T\n  b: U\nenum Tree[T] { Leaf, Node(T, Seq[Tree[T]]) }\ndef swap[T, U](p: Pair[T, U]) -> Pair[U, T] = Pair { a: p.b, b: p.a }\ndef same[T](x: T) -> T\n  ensures result == x\ntheorem t:\n  forall z: Seq[Int], n: Nat: z.len >= 0\nstep property up:\n  n' >= n\ndef later(x: Int) -> Int = ?decide\nuses clock: Clock, rng: Rng\nexample waits\n  advance 2\n  check true\nsurface cli tool\n  command \"add <n>\"\n    let Some(k) = nat_of(n)\n      else None => exit 64 stderr \"bad n\\n\"\n    call add(k)\n    on t => exit 0 stdout show(t)\n  otherwise => exit 64\nsurface http api\n  route \"POST /items/{id}\"\n    body json Pair[Int, Nat]\n    let Some(k) = nat_of(id)\n      else None => 404\n    call add(k)\n    on t => 201 json t\n  route \"GET /\"\n    body json Int\n      else 400\n    call get()\n    on t => t\n"
 
 example surfaces_parse
-  check items_of("module m\nsurface cli t\n  command \"get <k>\"\n    let x = k\n    call get(x)\n    on Some(v) => exit 0 stdout v\n    on None => exit 1 stderr \"none\"\n") == [ISurface("t", [Command { usage: "get <k>", lets: [CommandLet { pattern: PBind("x"), expr: EVar("k"), fallback: None }], call: ECall(EVar("get"), [Arg { name: None, value: EVar("x") }]), arms: [OnArm { pattern: PCtor("Some", [PBind("v")]), reply: Reply { exit: EInt(0), stdout: Some(EVar("v")), stderr: None } }, OnArm { pattern: PCtor("None", []), reply: Reply { exit: EInt(1), stdout: None, stderr: Some(EStr("none")) } }] }], None)]
+  check items_of("module m\nsurface cli t\n  command \"get <k>\"\n    let x = k\n    call get(x)\n    on Some(v) => exit 0 stdout v\n    on None => exit 1 stderr \"none\"\n") == [ISurface("cli", "t", [Command { usage: "get <k>", body: None, lets: [CommandLet { pattern: PBind("x"), expr: EVar("k"), fallback: None }], call: ECall(EVar("get"), [Arg { name: None, value: EVar("x") }]), arms: [OnArm { pattern: PCtor("Some", [PBind("v")]), reply: Reply { code: EInt(0), parts: [Part { name: "stdout", value: EVar("v") }] } }, OnArm { pattern: PCtor("None", []), reply: Reply { code: EInt(1), parts: [Part { name: "stderr", value: EStr("none") }] } }] }], None)]
+  check items_of("module m\nsurface http t\n  route \"PUT /k\"\n    body json Nat\n      else 400 json \"bad\"\n    call put(body)\n    on v => 200 json v\n") == [ISurface("http", "t", [Command { usage: "PUT /k", body: Some(JsonBody { ty: TypeRef { name: "Nat", args: [] }, fallback: Some(Reply { code: EInt(400), parts: [Part { name: "json", value: EStr("bad") }] }) }), lets: [], call: ECall(EVar("put"), [Arg { name: None, value: EVar("body") }]), arms: [OnArm { pattern: PBind("v"), reply: Reply { code: EInt(200), parts: [Part { name: "json", value: EVar("v") }] } }] }], None)]
 
 example formatting_keeps_the_module
   let m = parse(lex(every_form_src).unwrap()).unwrap()

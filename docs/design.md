@@ -227,7 +227,7 @@ surface http public
 
   record ShortenBody { url: String, ttl_seconds: Option[Nat] }
 
-  route POST "/links"
+  route "POST /links"
     body json ShortenBody else 400
     let url = Target.parse(body.url) else 400 json { error: "invalid_url" }
     call shorten(client: request.peer_ip, url, ttl: body.ttl_seconds.map(Duration.seconds))
@@ -236,7 +236,7 @@ surface http public
     on Err(Blocked) => 422 json { error: "blocked" }
     on Err(BadTtl) => 400 json { error: "bad_ttl" }
 
-  route GET "/{code}"
+  route "GET /{code}"
     call resolve(code)
     on Redirect(t) => 302 header "Location" = t.to_string()
     on NotFound => 404
@@ -701,7 +701,7 @@ surface http public
 
   record ShortenBody { url: String, ttl_seconds: Option[Nat] }
 
-  route POST "/links"
+  route "POST /links"
     body json ShortenBody else 400
     let url = Target.parse(body.url) else 400 json { error: "invalid_url" }
     call shorten(client: request.peer_ip, url, ttl: body.ttl_seconds.map(Duration.seconds))
@@ -710,7 +710,7 @@ surface http public
     on Err(Blocked) => 422 json { error: "blocked" }
     on Err(BadTtl) => 400 json { error: "bad_ttl" }
 
-  route GET "/{code}"
+  route "GET /{code}"
     call resolve(code)
     on Redirect(t) => 302 header "Location" = t.to_string()
     on NotFound => 404

@@ -18,7 +18,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SPEC = ROOT / "spec/ju0"
-LIB = [ROOT / "std/text.ju", ROOT / "std/seq.ju"]
+LIB = [ROOT / "std/text.ju", ROOT / "std/seq.ju", ROOT / "std/json.ju"]
 SELF = [["lexer.ju"], ["syntax.ju", "lexer.ju"], ["eval.ju", "lexer.ju", "syntax.ju"],
         ["explore.ju", "lexer.ju", "syntax.ju", "eval.ju"], ["cli.ju", "lexer.ju", "syntax.ju", "eval.ju", "explore.ju"]]
 SWAPS = [("==", "!="), ("!=", "=="), ("<=", "<"), (">=", ">"), (" < ", " <= "), (" > ", " >= "), ("&&", "||"),

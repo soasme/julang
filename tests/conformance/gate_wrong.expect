@@ -4,8 +4,8 @@ exit 1
 theorems: 0, failed: 0
 traces: 100, failed: 0
 differs on
-  $ add 1
+  $ add 64
   $ runs
   want exit 1, stdout "", stderr ""
   got  exit 0, stdout "1", stderr ""
-gate: traces 100, differ: 17
+gate: traces 100, differ: 9

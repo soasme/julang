@@ -1,0 +1,4 @@
+$ ju0 serve tally.ju
+exit 2
+--- stderr
+error[E317] tally.ju: module tally has no http surface to serve

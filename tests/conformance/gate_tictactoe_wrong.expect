@@ -1,0 +1,11 @@
+$ ju0 gate tictactoe.ju -- python3 tictactoe_entry.py --any-turn
+exit 1
+--- stdout
+theorems: 0, failed: 0
+traces: 100, failed: 0
+differs on
+  $ POST /games
+  $ POST /games/0/moves "{\"player\":\"O\",\"square\":3}"
+  want 422 "NotYourTurn"
+  got  200 "OToMove"
+gate: traces 100, differ: 3

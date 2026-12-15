@@ -1,7 +1,7 @@
 SPEC = spec/ju0
 # the standard library: modules every spec may use
 STD = std
-LIB = $(STD)/text.ju $(STD)/seq.ju
+LIB = $(STD)/text.ju $(STD)/seq.ju $(STD)/json.ju
 PYTHON ?= python3
 CACHE = cache/ju0
 # a Rust target triple, to build for one; the default is the host
@@ -53,6 +53,8 @@ self: build
 	$(JU0) explore $(STD)/text.ju
 	$(JU0) check $(STD)/seq.ju
 	$(JU0) explore $(STD)/seq.ju
+	$(JU0) check $(STD)/json.ju $(STD)/text.ju
+	$(JU0) explore $(STD)/json.ju $(STD)/text.ju
 	$(JU0) check $(SPEC)/lexer.ju $(LIB)
 	$(JU0) explore $(SPEC)/lexer.ju $(LIB)
 	$(JU0) check $(SPEC)/syntax.ju $(SPEC)/lexer.ju $(LIB)

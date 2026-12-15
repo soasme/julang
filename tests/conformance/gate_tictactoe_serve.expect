@@ -1,0 +1,6 @@
+$ ju0 gate tictactoe.ju -- ju0 serve tictactoe.ju
+exit 0
+--- stdout
+theorems: 0, failed: 0
+traces: 100, failed: 0
+gate: traces 100, differ: 0

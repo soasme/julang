@@ -5,8 +5,9 @@ module ju0.eval
 
 use std.text.{join_sep, nat_text, int_text, quote, split}
 use std.seq.{flat, distinct, upto}
+use std.json.{Json, Member, json_text, canonical, parse_json}
 use ju0.lexer.{TokenKind, lex}
-use ju0.syntax.{TypeRef, Pattern, Expr, Arg, FieldInit, MatchArm, Stmt, Body, Arm, Param, FieldDecl, NamedExpr, Variant, StateVar, Durability, OpKind, Item, Module, Line, Reply, OnArm, Command, lower, emit, emit_item, emit_expr, render_tokens, strip_prime, parse, parse_line}
+use ju0.syntax.{TypeRef, Pattern, Expr, Arg, FieldInit, MatchArm, Stmt, Body, Arm, Param, FieldDecl, NamedExpr, Variant, StateVar, Durability, OpKind, Item, Module, Line, Reply, OnArm, Command, lower, part_names, emit, emit_item, emit_expr, render_tokens, strip_prime, parse, parse_line}
 
 enum Value {
   VBool(Bool), VInt(Int), VStr(String),
@@ -39,7 +40,7 @@ enum EvalError {
   BoundaryFailed(String, Value), RefinementFailed(String, Value), InvariantViolated(String), StepViolated(String),
   FieldError(String), ArityError(String), ContextError(String), UnassignedPrime(String),
   FunctionValue, NoMethod(String), Declarative(String), Quantifier(String), TooDeep(String),
-  HoleReached(String, Seq[FieldValue]), NoClock, BadExit(Value)
+  HoleReached(String, Seq[FieldValue]), NoClock, BadExit(Value), BadStatus(Value)
 }
 
 enum StaticError {
@@ -47,7 +48,7 @@ enum StaticError {
   AssignInQuery(String), AssignToNonState(String), DoubleAssign(String),
   ConstFailed(String, EvalError), StateInitFailed(String, EvalError), InitialInvariantFailed(String),
   UnknownModule(String), NotImportable(String, String), ModuleCycle(String), DuplicateModule(String),
-  EffectBreach(String, String, String), UnknownName(String, String), BadUsage(String), NoSurface(String)
+  EffectBreach(String, String, String), UnknownName(String, String), BadUsage(String), NoSurface(String, String)
 }
 
 enum TypeInfo { AliasType(TypeRef, Option[Expr]), RecordType(Seq[String], Seq[FieldDecl], Seq[NamedExpr]), EnumType(Seq[String], Seq[Variant]) }
@@ -90,9 +91,10 @@ record Program
   holes: Seq[Hole]
   clock: Option[String]
   fleeting: Seq[String]
-  cli: Option[Surface]
+  wire: Option[Surface]
 
 record Surface
+  kind: String
   name: String
   commands: Seq[Command]
   fallback: Option[Reply]
@@ -265,7 +267,7 @@ def check_names(i: Item) -> Seq[String] = match i { IExample(n, _) => [n], ITheo
 
 def state_names(m: Module) -> Seq[String] = flat(m.items.map(i => match i { IState(_, vs) => vs.map(v => v.name), _ => [] }))
 
-def surfaces(m: Module) -> Seq[String] = flat(m.items.map(i => match i { ISurface(n, _, _) => [n], _ => [] }))
+def surfaces(m: Module) -> Seq[String] = flat(m.items.map(i => match i { ISurface(_, n, _, _) => [n], _ => [] }))
 
 def capabilities(m: Module) -> Seq[Param] = flat(m.items.map(i => match i { IUses(ps) => ps, _ => [] }))
 
@@ -303,7 +305,7 @@ def item_shape_error(types: Seq[String], ar: Map[String, Nat], i: Item) -> Optio
     IOp(_, n, ps, t, _, _) => signature_error(types, ar, n, [], ps, t),
     IDeclared(n, tps, ps, t, _) => signature_error(types, ar, n, tps, ps, t),
     IUses(ps) => ps.filter(q => q.ty != clock_type).get(0).map(q => UnknownType(q.ty.name)),
-    ISurface(_, cs, _) => cs.filter(c => !usage_ok(words(c.usage))).get(0).map(c => BadUsage(c.usage)),
+    ISurface(k, _, cs, _) => first_some([cs.filter(c => !usage_ok(k, usage_words(k, c.usage))).get(0).map(c => BadUsage(c.usage))] ++ cs.map(c => c.body.map(b => check_type(types, ar, b.ty)).get_or(None))),
     _ => None
   }
 
@@ -404,15 +406,34 @@ def words(usage: String) -> Seq[Word] = split(usage, " ").map(w => word(w))
 
 def params_of(ws: Seq[Word]) -> Seq[String] = ws.filter(w => w.param).map(w => w.text)
 
-def usage_ok(ws: Seq[Word]) -> Bool =
+def segment(w: String) -> Word =
+  if w.len > 2 && w.chars[0] == "{" && w.chars[w.len - 1] == "}" then Word { text: inside(w, 1, 1), param: true, rest: false } else Word { text: w, param: false, rest: false }
+
+def route_words(u: String) -> Seq[Word] = match split(u, " ") { ws => (if ws.len == 2 then request_words(ws).map(w => segment(w)) else []) }
+
+def request_words(args: Seq[String]) -> Seq[String] =
+  if args.len < 2 || args[1] == "" || args[1].chars[0] != "/" then [] else [args[0]] ++ split(args[1], "/").slice(1, split(args[1], "/").len)
+
+def usage_words(k: String, u: String) -> Seq[Word] = if k == "cli" then words(u) else route_words(u)
+
+const methods: Seq[String] = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+
+def usage_ok(k: String, ws: Seq[Word]) -> Bool =
+  (if k == "http" then ws.len >= 2 && methods.contains(ws[0].text) && split(ws[0].text, " ").len == 1 && ws.all(w => !w.param || lower(w.text)) && first_duplicate(params_of(ws)).is_none
+  else cli_usage_ok(ws))
+
+def cli_usage_ok(ws: Seq[Word]) -> Bool =
   (!ws[0].param && ws.all(w => w.text != "" && (!w.param || lower(w.text)))
     && first_duplicate(params_of(ws)).is_none
     && upto(0, ws.len).all(i => !ws[i].rest || i + 1 == ws.len || !ws[i + 1].param))
 
 def reply_names(r: Reply, bound: Seq[String]) -> Seq[String] =
-  free_names(r.exit, bound) ++ maybe_names(r.stdout, bound) ++ maybe_names(r.stderr, bound)
+  free_names(r.code, bound) ++ flat(r.parts.map(x => free_names(x.value, bound)))
 
 def on_names(a: OnArm, bound: Seq[String]) -> Seq[String] = pattern_ctors(a.pattern) ++ reply_names(a.reply, bound ++ pattern_names(a.pattern))
+
+def body_reply_names(c: Command, bound: Seq[String]) -> Seq[String] =
+  match c.body { Some(b) => (match b.fallback { Some(r) => reply_names(r, bound), None => [] }), None => [] }
 
 def command_names(c: Command, i: Nat, bound: Seq[String]) -> Seq[String] =
   (if i >= c.lets.len then free_names(c.call, bound) ++ flat(c.arms.map(a => on_names(a, bound)))
@@ -422,7 +443,7 @@ def command_names(c: Command, i: Nat, bound: Seq[String]) -> Seq[String] =
 
 def surface_uses(i: Item) -> Seq[Uses] =
   match i {
-    ISurface(n, cs, other) => (cs.map(c => Uses { what: "surface " ++ n, names: command_names(c, 0, params_of(words(c.usage))), pure: false })
+    ISurface(k, n, cs, other) => (cs.map(c => Uses { what: "surface " ++ n, names: body_reply_names(c, params_of(usage_words(k, c.usage))) ++ command_names(c, 0, params_of(usage_words(k, c.usage)) ++ (if c.body.is_some then ["body"] else [])), pure: false })
       ++ (match other { Some(r) => [Uses { what: "surface " ++ n, names: reply_names(r, []), pure: false }], None => [] })),
     _ => []
   }
@@ -480,14 +501,14 @@ def add_item(p: Program, it: Item) -> Program =
     IDeclared(n, _, _, _, _) => Program { ..p, decls: p.decls.add(n) },
     IUses(ps) => Program { ..p, clock: Some(ps[0].name) },
     ITheorem(n, x) => Program { ..p, checks: p.checks ++ [CTheorem(n, x)] },
-    ISurface(n, cs, other) => Program { ..p, cli: Some(Surface { name: n, commands: cs, fallback: other }) }
+    ISurface(k, n, cs, other) => Program { ..p, wire: Some(Surface { kind: k, name: n, commands: cs, fallback: other }) }
   }
 
 def add_items(p: Program, items: Seq[Item], i: Nat) -> Program =
   if i >= items.len then p else add_items(add_item(p, items[i]), items, i + 1)
 
 def skeleton(m: Module) -> Program =
-  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], steps: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {}, depth: 0, literals: distinct(flat(emit(m).map(k => literal(k))), 0, []), holes: flat(m.items.map(i => holes_in(i))), clock: None, fleeting: [], cli: None }, m.items, 0)
+  add_items(Program { types: {}, ctors: builtin_ctors, consts: {}, defs: {}, ops: {}, vars: [], invariants: [], steps: [], checks: [], initial: {}, decls: {}, imports: {}, deps: {}, depth: 0, literals: distinct(flat(emit(m).map(k => literal(k))), 0, []), holes: flat(m.items.map(i => holes_in(i))), clock: None, fleeting: [], wire: None }, m.items, 0)
 
 record Hole
   name: String
@@ -507,7 +528,7 @@ def item_label(i: Item) -> String =
     IExample(n, _) => "example " ++ n,
     IDeclared(n, _, _, _, _) => "def " ++ n,
     ITheorem(n, _) => "theorem " ++ n,
-    ISurface(n, _, _) => "surface " ++ n,
+    ISurface(_, n, _, _) => "surface " ++ n,
     _ => "state"
   }
 
@@ -876,13 +897,17 @@ def serve(p: Program, s: Surface, st: Map[String, Value], args: Seq[String]) -> 
 
 def usage_text(s: Surface) -> String = "usage: " ++ join_sep(s.commands.map(c => s.name ++ " " ++ c.usage), " | ") ++ "\n"
 
+def call_words(k: String, args: Seq[String]) -> Seq[String] = if k == "cli" then args else if args.len > 3 then [] else request_words(args)
+
+def unrouted(s: Surface) -> Answer = if s.kind == "cli" then Answer { exit: 64, stdout: "", stderr: usage_text(s) } else Answer { exit: 404, stdout: "", stderr: "" }
+
 def serve_from(p: Program, s: Surface, st: Map[String, Value], args: Seq[String], i: Nat) -> Served =
   (if i >= s.commands.len then (match s.fallback {
-    Some(r) => replied(p, {}, st, r),
-    None => Served { answer: Ok(Answer { exit: 64, stdout: "", stderr: usage_text(s) }), st }
+    Some(r) => replied(p, s.kind, {}, st, r),
+    None => Served { answer: Ok(unrouted(s)), st }
   })
-  else match bind_words(words(s.commands[i].usage), args, 0, 0, {}) {
-    Some(env) => run_command(p, s.commands[i], env, st, 0),
+  else match bind_words(usage_words(s.kind, s.commands[i].usage), call_words(s.kind, args), 0, 0, {}) {
+    Some(env) => run_command(p, s.kind, s.commands[i], args, env, st),
     None => serve_from(p, s, st, args, i + 1)
   })
 
@@ -897,39 +922,60 @@ def rest_end(ws: Seq[Word], args: Seq[String], i: Nat, j: Nat) -> Nat =
   else if j >= args.len || args[j] == ws[i + 1].text then j
   else rest_end(ws, args, i, j + 1))
 
-def run_command(p: Program, c: Command, env: Map[String, Value], st: Map[String, Value], i: Nat) -> Served =
+def decoded(p: Program, t: TypeRef, text: Option[String]) -> Option[Value] =
+  match text { Some(x) => (match parse_json(x) { Some(j) => json_value(p, t, j), None => None }), None => None }
+
+def run_command(p: Program, k: String, c: Command, args: Seq[String], env: Map[String, Value], st: Map[String, Value]) -> Served =
+  match c.body {
+    None => run_lets(p, k, c, env, st, 0),
+    Some(b) => (match decoded(p, b.ty, args.get(2)) {
+      Some(v) => run_lets(p, k, c, env.put("body", v), st, 0),
+      None => (match b.fallback { Some(r) => replied(p, k, env, st, r), None => Served { answer: Ok(Answer { exit: 400, stdout: "", stderr: "" }), st } })
+    })
+  }
+
+def run_lets(p: Program, k: String, c: Command, env: Map[String, Value], st: Map[String, Value], i: Nat) -> Served =
   (if i >= c.lets.len then (match eval(p, Stepping, env, st, c.call) {
-    Ok(o) => answered(p, c.arms, env, o.value, o.st, 0),
+    Ok(o) => answered(p, k, c.arms, env, o.value, o.st, 0),
     Err(x) => Served { answer: Err(x), st }
   })
   else match eval(p, Stepping, env, st, c.lets[i].expr) {
     Err(x) => Served { answer: Err(x), st },
     Ok(o) => (match bind_pattern(c.lets[i].pattern, o.value) {
-      Some(bs) => run_command(p, c, bind_all(env, bs), o.st, i + 1),
-      None => answered(p, c.lets[i].fallback.map(a => [a]).get_or([]), env, o.value, o.st, 0)
+      Some(bs) => run_lets(p, k, c, bind_all(env, bs), o.st, i + 1),
+      None => answered(p, k, c.lets[i].fallback.map(a => [a]).get_or([]), env, o.value, o.st, 0)
     })
   })
 
-def answered(p: Program, arms: Seq[OnArm], env: Map[String, Value], v: Value, st: Map[String, Value], i: Nat) -> Served =
+def answered(p: Program, k: String, arms: Seq[OnArm], env: Map[String, Value], v: Value, st: Map[String, Value], i: Nat) -> Served =
   (if i >= arms.len then Served { answer: Err(NoMatch(v)), st }
   else match bind_pattern(arms[i].pattern, v) {
-    Some(bs) => replied(p, bind_all(env, bs), st, arms[i].reply),
-    None => answered(p, arms, env, v, st, i + 1)
+    Some(bs) => replied(p, k, bind_all(env, bs), st, arms[i].reply),
+    None => answered(p, k, arms, env, v, st, i + 1)
   })
 
-def replied(p: Program, env: Map[String, Value], st: Map[String, Value], r: Reply) -> Served =
-  Served { answer: answer_of(exit_of(eval(p, Read, env, st, r.exit)), text_of(p, env, st, r.stdout, "stdout"), text_of(p, env, st, r.stderr, "stderr")), st }
+def replied(p: Program, k: String, env: Map[String, Value], st: Map[String, Value], r: Reply) -> Served =
+  Served { answer: answer_of(code_of(k, eval(p, Read, env, st, r.code)), part_text(p, k, env, st, r, part_names(k)[0]), part_text(p, k, env, st, r, "stderr")), st }
 
-def exit_of(r: Result[Out, EvalError]) -> Result[Nat, EvalError] =
+def code_of(k: String, r: Result[Out, EvalError]) -> Result[Nat, EvalError] =
   match r {
-    Ok(o) => (match o.value { VInt(n) => (if n >= 0 && n <= 255 then Ok(n) else Err(BadExit(o.value))), v => Err(BadExit(v)) }),
+    Ok(o) => (match o.value {
+      VInt(n) => (if k == "cli" && n >= 0 && n <= 255 then Ok(n) else if k == "http" && n >= 100 && n <= 599 then Ok(n) else Err(bad_code(k, o.value))),
+      v => Err(bad_code(k, v))
+    }),
     Err(x) => Err(x)
   }
 
-def text_of(p: Program, env: Map[String, Value], st: Map[String, Value], e: Option[Expr], what: String) -> Result[String, EvalError] =
-  match e {
+def bad_code(k: String, v: Value) -> EvalError = if k == "cli" then BadExit(v) else BadStatus(v)
+
+def part_text(p: Program, k: String, env: Map[String, Value], st: Map[String, Value], r: Reply, name: String) -> Result[String, EvalError] =
+  match r.parts.filter(x => x.name == name).get(0) {
     None => Ok(""),
-    Some(x) => (match eval(p, Read, env, st, x) { Ok(o) => (match o.value { VStr(s) => Ok(s), _ => Err(TypeMismatch(what)) }), Err(err) => Err(err) })
+    Some(x) => (match eval(p, Read, env, st, x.value) {
+      Err(err) => Err(err),
+      Ok(o) => (if k == "http" then (match value_json(o.value) { Some(j) => Ok(json_text(canonical(j))), None => Err(FunctionValue) })
+        else match o.value { VStr(t) => Ok(t), _ => Err(TypeMismatch(name)) })
+    })
   }
 
 def answer_of(x: Result[Nat, EvalError], o: Result[String, EvalError], e: Result[String, EvalError]) -> Result[Answer, EvalError] =
@@ -937,6 +983,98 @@ def answer_of(x: Result[Nat, EvalError], o: Result[String, EvalError], e: Result
     Err(err) => Err(err),
     Ok(n) => (match o { Err(err) => Err(err), Ok(out) => (match e { Err(err) => Err(err), Ok(t) => Ok(Answer { exit: n, stdout: out, stderr: t }) }) })
   }
+
+def value_json(v: Value) -> Option[Json] =
+  match v {
+    VBool(b) => Some(JBool(b)),
+    VInt(n) => Some(JNum(n)),
+    VStr(t) => Some(JStr(t)),
+    VSeq(xs) => all_json(xs, 0, []).map(js => JArr(js)),
+    VSet(xs) => all_json(xs, 0, []).map(js => JArr(js)),
+    VMap(es) => (if es.all(e => is_text(e.key)) then members_json(es.map(e => FieldValue { name: text_value(e.key), value: e.value }), 0, []).map(ms => JObj(ms))
+      else all_json(es.map(e => VSeq([e.key, e.value])), 0, []).map(js => JArr(js))),
+    VRecord(_, fs) => members_json(fs, 0, []).map(ms => JObj(ms)),
+    VCtor(o, _, n, xs) => (if o == "Option" && n == "None" then Some(JNull)
+      else if o == "Option" then value_json(xs[0])
+      else if xs.len == 0 then Some(JStr(n))
+      else if xs.len == 1 then value_json(xs[0]).map(j => JObj([Member { key: n, value: j }]))
+      else all_json(xs, 0, []).map(js => JObj([Member { key: n, value: JArr(js) }]))),
+    VFun(_) => None
+  }
+
+def is_text(v: Value) -> Bool = match v { VStr(_) => true, _ => false }
+
+def text_value(v: Value) -> String = match v { VStr(t) => t, _ => "" }
+
+def all_json(xs: Seq[Value], i: Nat, acc: Seq[Json]) -> Option[Seq[Json]] =
+  (if i >= xs.len then Some(acc)
+  else match value_json(xs[i]) { Some(j) => all_json(xs, i + 1, acc ++ [j]), None => None })
+
+def members_json(fs: Seq[FieldValue], i: Nat, acc: Seq[Member]) -> Option[Seq[Member]] =
+  (if i >= fs.len then Some(acc)
+  else match value_json(fs[i].value) { Some(j) => members_json(fs, i + 1, acc ++ [Member { key: fs[i].name, value: j }]), None => None })
+
+def json_value(p: Program, t: TypeRef, j: Json) -> Option[Value] =
+  match t.name {
+    "Int" => (match j { JNum(n) => Some(VInt(n)), _ => None }),
+    "Nat" => (match j { JNum(n) => (if n >= 0 then Some(VInt(n)) else None), _ => None }),
+    "Bool" => (match j { JBool(b) => Some(VBool(b)), _ => None }),
+    "String" => (match j { JStr(x) => Some(VStr(x)), _ => None }),
+    "Seq" => (match j { JArr(xs) => json_all(p, xs.map(x => t.args[0]), xs, 0, []).map(vs => VSeq(vs)), _ => None }),
+    "Set" => (match j { JArr(xs) => json_all(p, xs.map(x => t.args[0]), xs, 0, []).map(vs => VSet(set_from(vs))), _ => None }),
+    "Map" => (match j {
+      JObj(ms) => json_entries(p, t, ms.map(m => [JStr(m.key), m.value]), 0, []),
+      JArr(xs) => json_entries(p, t, xs.map(x => match x { JArr(kv) => (if kv.len == 2 then kv else []), _ => [] }), 0, []),
+      _ => None
+    }),
+    "Option" => (match j { JNull => Some(VCtor("Option", 0, "None", [])), _ => json_value(p, t.args[0], j).map(v => VCtor("Option", 1, "Some", [v])) }),
+    "Result" => tagged(p, "Result", [Variant { name: "Ok", payload: [t.args[0]] }, Variant { name: "Err", payload: [t.args[1]] }], j),
+    _ => json_user(type_home(p, t.name), t, j)
+  }
+
+def json_all(p: Program, ts: Seq[TypeRef], xs: Seq[Json], i: Nat, acc: Seq[Value]) -> Option[Seq[Value]] =
+  (if i >= xs.len then Some(acc)
+  else match json_value(p, ts[i], xs[i]) { Some(v) => json_all(p, ts, xs, i + 1, acc ++ [v]), None => None })
+
+def json_entries(p: Program, t: TypeRef, kvs: Seq[Seq[Json]], i: Nat, acc: Seq[Entry]) -> Option[Value] =
+  (if i >= kvs.len then Some(VMap(acc))
+  else if kvs[i].len != 2 then None
+  else match json_all(p, t.args, kvs[i], 0, []) { Some(kv) => json_entries(p, t, kvs, i + 1, map_put(acc, kv[0], kv[1])), None => None })
+
+def json_user(p: Program, t: TypeRef, j: Json) -> Option[Value] =
+  match p.types.get(t.name) {
+    Some(AliasType(base, refine)) => (match json_value(p, base, j) { Some(v) => refine_check(p, t.name, refine, v).ok, None => None }),
+    Some(RecordType(tps, fs, invs)) => (match j {
+      JObj(ms) => (match json_fields(p, fs.map(f => FieldDecl { name: f.name, ty: subst(tps, t.args, f.ty) }), ms, 0, []) {
+        Some(given) => build_record(p, t.name, fs.map(f => FieldDecl { name: f.name, ty: subst(tps, t.args, f.ty) }), invs, [], given).ok,
+        None => None
+      }),
+      _ => None
+    }),
+    Some(EnumType(tps, vs)) => tagged(p, t.name, vs.map(v => Variant { name: v.name, payload: v.payload.map(x => subst(tps, t.args, x)) }), j),
+    None => None
+  }
+
+def json_fields(p: Program, decls: Seq[FieldDecl], ms: Seq[Member], i: Nat, acc: Seq[FieldValue]) -> Option[Seq[FieldValue]] =
+  (if i >= decls.len then Some(acc)
+  else match ms.filter(m => m.key == decls[i].name).get(0) {
+    Some(m) => (match json_value(p, decls[i].ty, m.value) { Some(v) => json_fields(p, decls, ms, i + 1, acc ++ [FieldValue { name: decls[i].name, value: v }]), None => None }),
+    None => (if decls[i].ty.name == "Option" then json_fields(p, decls, ms, i + 1, acc ++ [FieldValue { name: decls[i].name, value: VCtor("Option", 0, "None", []) }]) else None)
+  })
+
+def tagged(p: Program, owner: String, vs: Seq[Variant], j: Json) -> Option[Value] =
+  match j {
+    JStr(n) => vs.filter(v => v.name == n && v.payload.len == 0).get(0).map(v => VCtor(owner, vs.index_of(v).unwrap(), n, [])),
+    JObj(ms) => (if ms.len != 1 then None else match vs.filter(v => v.name == ms[0].key && v.payload.len > 0).get(0) {
+      Some(v) => payload_of(p, v.payload, ms[0].value).map(xs => VCtor(owner, vs.index_of(v).unwrap(), v.name, xs)),
+      None => None
+    }),
+    _ => None
+  }
+
+def payload_of(p: Program, ts: Seq[TypeRef], j: Json) -> Option[Seq[Value]] =
+  (if ts.len == 1 then json_value(p, ts[0], j).map(v => [v])
+  else match j { JArr(xs) => (if xs.len == ts.len then json_all(p, ts, xs, 0, []) else None), _ => None })
 
 def unary(op: String, v: Value) -> Result[Value, EvalError] =
   match v {
@@ -1503,7 +1641,7 @@ def error_code(e: EvalError) -> String =
     InvariantViolated(_) => "E412", StepViolated(_) => "E422", FieldError(_) => "E413", ArityError(_) => "E414",
     ContextError(_) => "E415", UnassignedPrime(_) => "E416", FunctionValue => "E417", NoMethod(_) => "E418",
     Declarative(_) => "E419", Quantifier(_) => "E420", TooDeep(_) => "E421",
-    HoleReached(_, _) => "E423", NoClock => "E424", BadExit(_) => "E425"
+    HoleReached(_, _) => "E423", NoClock => "E424", BadExit(_) => "E425", BadStatus(_) => "E426"
   }
 
 def error_text(e: EvalError) -> String =
@@ -1532,7 +1670,8 @@ def error_text(e: EvalError) -> String =
     TooDeep(n) => "calls to " ++ n ++ " nest deeper than " ++ nat_text(max_depth),
     HoleReached(n, vs) => "hole ?" ++ n ++ " reached" ++ (if vs.len == 0 then "" else " with " ++ join_sep(vs.map(v => v.name ++ " = " ++ show(v.value)), ", ")),
     NoClock => "advance needs uses clock: Clock",
-    BadExit(v) => "exit code " ++ show(v) ++ " is not in 0..255"
+    BadExit(v) => "exit code " ++ show(v) ++ " is not in 0..255",
+    BadStatus(v) => "status " ++ show(v) ++ " is not in 100..599"
   }
 
 def error_message(e: EvalError) -> String = "error[" ++ error_code(e) ++ "] " ++ error_text(e)

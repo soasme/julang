@@ -10,7 +10,8 @@ A case names one or more commands, each with the exit code and the exact output 
 
 Sections left out must be empty. Each case runs in a fresh copy of the cases' directory, and its
 commands run there in order, so a command sees the files the ones before it wrote. The word
-`python3` in a command stands for the Python running the cases.
+`python3` in a command stands for the Python running the cases, and `ju0` after the first word
+for the binary under test.
 
     python3 scripts/conformance.py <ju0> <dir>
 """
@@ -50,6 +51,7 @@ def run(binary, case):
         diffs = []
         for args, stdin, want in parse(case.read_text()):
             data = (folder / stdin).read_bytes() if stdin else b""
+            args = [str(binary) if a == "ju0" else a for a in args]
             p = subprocess.run([binary, *args], cwd=folder, input=data, capture_output=True, timeout=60)
             got = {"exit": p.returncode, "stdout": p.stdout.decode(), "stderr": p.stderr.decode()}
             diffs += [f"  {k}: want {want[k]!r}\n  {k}: got  {got[k]!r}" for k in want if want[k] != got[k]]

@@ -1,0 +1,80 @@
+module tictactoe
+
+type Square = Nat where self < 9
+
+enum Player { X, O }
+
+record Move
+  player: Player
+  square: Square
+
+enum Status { XToMove, OToMove, XWon, OWon, Drawn }
+
+enum Refusal { GameOver, NotYourTurn, SquareTaken }
+
+record Board
+  moves: Seq[Move]
+  status: Status
+
+state durable
+  games: Seq[Seq[Move]] = []
+
+const rows: Seq[Seq[Nat]] = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]]
+
+def won(ms: Seq[Move], p: Player) -> Bool = rows.any(r => r.all(q => ms.any(m => m.square == q && m.player == p)))
+
+def status(ms: Seq[Move]) -> Status =
+  (if won(ms, X) then XWon
+  else if won(ms, O) then OWon
+  else if ms.len == 9 then Drawn
+  else if ms.len % 2 == 0 then XToMove
+  else OToMove)
+
+def to_move(ms: Seq[Move]) -> Player = if ms.len % 2 == 0 then X else O
+
+def digits(cs: Seq[String], i: Nat, acc: Nat) -> Nat =
+  if i >= cs.len then acc else digits(cs, i + 1, acc * 10 + "0123456789".chars.index_of(cs[i]).unwrap())
+
+def nat_of(t: String) -> Option[Nat] = if t == "" || !t.chars.all(c => c >= "0" && c <= "9") then None else Some(digits(t.chars, 0, 0))
+
+action new_game() -> Nat
+  otherwise =>
+    games' = games ++ [[]]
+    games.len
+
+query board(g: Nat) -> Option[Board]
+  when g >= games.len => None
+  otherwise => Some(Board { moves: games[g], status: status(games[g]) })
+
+action play(g: Nat, m: Move) -> Option[Result[Status, Refusal]]
+  when g >= games.len => None
+  when status(games[g]) != XToMove && status(games[g]) != OToMove => Some(Err(GameOver))
+  when m.player != to_move(games[g]) => Some(Err(NotYourTurn))
+  when games[g].any(x => x.square == m.square) => Some(Err(SquareTaken))
+  otherwise =>
+    games' = games.slice(0, g) ++ [games[g] ++ [m]] ++ games.slice(g + 1, games.len)
+    Some(Ok(status(games[g] ++ [m])))
+
+invariant turns_alternate: games.all(ms => ms.filter(m => m.player == X).len == (ms.len + 1) / 2)
+
+invariant squares_are_played_once: games.all(ms => ms.all(m => ms.filter(x => x.square == m.square).len == 1))
+
+surface http tictactoe
+  route "POST /games"
+    call new_game()
+    on g => 201 json g
+  route "GET /games/{game}"
+    let Some(g) = nat_of(game)
+      else None => 404
+    call board(g)
+    on Some(b) => 200 json b
+    on None => 404
+  route "POST /games/{game}/moves"
+    body json Move
+      else 400 json "bad move"
+    let Some(g) = nat_of(game)
+      else None => 404
+    call play(g, body)
+    on Some(Ok(s)) => 200 json s
+    on Some(Err(r)) => 422 json r
+    on None => 404

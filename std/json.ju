@@ -1,0 +1,145 @@
+module std.json
+  owners ju_core
+  edition 2027
+  verify standard
+
+use std.text.{digit_chars, join, join_sep, int_text, quote}
+
+enum Json { JNull, JBool(Bool), JNum(Int), JStr(String), JArr(Seq[Json]), JObj(Seq[Member]) }
+
+record Member
+  key: String
+  value: Json
+
+def json_text(j: Json) -> String =
+  match j {
+    JNull => "null",
+    JBool(b) => (if b then "true" else "false"),
+    JNum(n) => int_text(n),
+    JStr(s) => quote(s),
+    JArr(xs) => "[" ++ join_sep(xs.map(x => json_text(x)), ",") ++ "]",
+    JObj(ms) => "{" ++ join_sep(ms.map(m => quote(m.key) ++ ":" ++ json_text(m.value)), ",") ++ "}"
+  }
+
+def canonical(j: Json) -> Json =
+  match j {
+    JArr(xs) => JArr(xs.map(x => canonical(x))),
+    JObj(ms) => JObj(by_key(ms.map(m => Member { key: m.key, value: canonical(m.value) }), 0, [])),
+    _ => j
+  }
+
+def by_key(ms: Seq[Member], i: Nat, acc: Seq[Member]) -> Seq[Member] =
+  if i >= ms.len then acc else by_key(ms, i + 1, acc.filter(m => m.key < ms[i].key) ++ [ms[i]] ++ acc.filter(m => m.key >= ms[i].key))
+
+def unique_keys(j: Json) -> Bool =
+  match j {
+    JArr(xs) => xs.all(x => unique_keys(x)),
+    JObj(ms) => ms.all(m => unique_keys(m.value) && ms.filter(n => n.key == m.key).len == 1),
+    _ => true
+  }
+
+record JsonAt
+  value: Json
+  next: Nat
+
+record TextAt
+  text: String
+  next: Nat
+
+def parse_json(s: String) -> Option[Json] =
+  match json_at(s.chars, spaces(s.chars, 0)) {
+    Some(r) => (if spaces(s.chars, r.next) == s.chars.len then Some(r.value) else None),
+    None => None
+  }
+
+def spaces(cs: Seq[String], i: Nat) -> Nat = if i < cs.len && (cs[i] == " " || cs[i] == "\n" || cs[i] == "\t") then spaces(cs, i + 1) else i
+
+def json_at(cs: Seq[String], i: Nat) -> Option[JsonAt] =
+  (if i >= cs.len then None
+  else if cs[i] == "n" then word_at(cs, i, "null", JNull)
+  else if cs[i] == "t" then word_at(cs, i, "true", JBool(true))
+  else if cs[i] == "f" then word_at(cs, i, "false", JBool(false))
+  else if cs[i] == "\"" then text_at(cs, i + 1, "").map(r => JsonAt { value: JStr(r.text), next: r.next })
+  else if cs[i] == "[" then items_at(cs, spaces(cs, i + 1), [])
+  else if cs[i] == "{" then members_at(cs, spaces(cs, i + 1), [])
+  else number_at(cs, i))
+
+def word_at(cs: Seq[String], i: Nat, w: String, j: Json) -> Option[JsonAt] =
+  if i + w.len <= cs.len && join(cs.slice(i, i + w.len)) == w then Some(JsonAt { value: j, next: i + w.len }) else None
+
+def unescaped(c: String) -> Option[String] =
+  match c { "\"" => Some("\""), "\\" => Some("\\"), "/" => Some("/"), "n" => Some("\n"), "t" => Some("\t"), _ => None }
+
+def text_at(cs: Seq[String], i: Nat, acc: String) -> Option[TextAt] =
+  (if i >= cs.len || cs[i] == "\n" || cs[i] == "\t" then None
+  else if cs[i] == "\"" then Some(TextAt { text: acc, next: i + 1 })
+  else if cs[i] != "\\" then text_at(cs, i + 1, acc ++ cs[i])
+  else if i + 1 >= cs.len then None
+  else match unescaped(cs[i + 1]) { Some(c) => text_at(cs, i + 2, acc ++ c), None => None })
+
+def items_at(cs: Seq[String], i: Nat, acc: Seq[Json]) -> Option[JsonAt] =
+  (if acc.len == 0 && i < cs.len && cs[i] == "]" then Some(JsonAt { value: JArr([]), next: i + 1 })
+  else match json_at(cs, i) {
+    None => None,
+    Some(r) => (match spaces(cs, r.next) {
+      j => (if j < cs.len && cs[j] == "," then items_at(cs, spaces(cs, j + 1), acc ++ [r.value])
+        else if j < cs.len && cs[j] == "]" then Some(JsonAt { value: JArr(acc ++ [r.value]), next: j + 1 })
+        else None)
+    })
+  })
+
+def members_at(cs: Seq[String], i: Nat, acc: Seq[Member]) -> Option[JsonAt] =
+  (if acc.len == 0 && i < cs.len && cs[i] == "}" then Some(JsonAt { value: JObj([]), next: i + 1 })
+  else if i >= cs.len || cs[i] != "\"" then None
+  else match text_at(cs, i + 1, "") {
+    None => None,
+    Some(k) => (match spaces(cs, k.next) {
+      j => (if j >= cs.len || cs[j] != ":" || acc.any(m => m.key == k.text) then None else member_rest(cs, k.text, json_at(cs, spaces(cs, j + 1)), acc))
+    })
+  })
+
+def member_rest(cs: Seq[String], key: String, v: Option[JsonAt], acc: Seq[Member]) -> Option[JsonAt] =
+  match v {
+    None => None,
+    Some(r) => (match spaces(cs, r.next) {
+      j => (if j < cs.len && cs[j] == "," then members_at(cs, spaces(cs, j + 1), acc ++ [Member { key, value: r.value }])
+        else if j < cs.len && cs[j] == "}" then Some(JsonAt { value: JObj(acc ++ [Member { key, value: r.value }]), next: j + 1 })
+        else None)
+    })
+  }
+
+def digits_end(cs: Seq[String], i: Nat) -> Nat = if i < cs.len && digit_chars.contains(cs[i]) then digits_end(cs, i + 1) else i
+
+def digits_value(cs: Seq[String], i: Nat, e: Nat, acc: Nat) -> Nat =
+  if i >= e then acc else digits_value(cs, i + 1, e, acc * 10 + digit_chars.index_of(cs[i]).unwrap())
+
+def number_at(cs: Seq[String], i: Nat) -> Option[JsonAt] =
+  let d = (if cs[i] == "-" then i + 1 else i)
+  let e = digits_end(cs, d)
+  (if e == d || (cs[d] == "0" && e > d + 1) || (e < cs.len && (cs[e] == "." || cs[e] == "e" || cs[e] == "E")) then None
+  else Some(JsonAt { value: JNum(if d > i then -digits_value(cs, d, e, 0) else digits_value(cs, d, e, 0)), next: e }))
+
+theorem printed_json_parses_back:
+  forall j: Json: unique_keys(j) ==> parse_json(json_text(j)) == Some(j)
+
+theorem canonical_json_is_canonical:
+  forall j: Json: canonical(canonical(j)) == canonical(j)
+
+example json_prints_compactly
+  check json_text(JObj([Member { key: "b", value: JArr([JNum(-1), JNull]) }, Member { key: "a", value: JStr("x\"y") }])) == "{\"b\":[-1,null],\"a\":\"x\\\"y\"}"
+  check json_text(canonical(JObj([Member { key: "b", value: JBool(true) }, Member { key: "a", value: JObj([]) }]))) == "{\"a\":{},\"b\":true}"
+
+example json_parses_with_spaces
+  check parse_json(" { \"a\" : [ 1 , -20, true ] , \"b\":{}}\n") == Some(JObj([Member { key: "a", value: JArr([JNum(1), JNum(-20), JBool(true)]) }, Member { key: "b", value: JObj([]) }]))
+  check parse_json("\"a\\/b\\n\"") == Some(JStr("a/b\n"))
+  check parse_json("[]") == Some(JArr([]))
+
+example json_rejects_what_it_cannot_read
+  check parse_json("") == None
+  check parse_json("[1,]") == None
+  check parse_json("{\"a\":1,\"a\":2}") == None
+  check parse_json("01") == None
+  check parse_json("1.5") == None
+  check parse_json("\"\\u0041\"") == None
+  check parse_json("nul") == None
+  check parse_json("1 2") == None

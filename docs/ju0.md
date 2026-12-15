@@ -4,7 +4,7 @@ ju0 is the smallest JuLang toolchain worth having. It reads specs written in the
 
 The spec of ju0 is in [`spec/ju0/`](../spec/ju0). It is written in JuLang, and it is the only source of truth. Nothing else describes what ju0 does. This page explains how to use the spec.
 
-The spec uses the standard library in [`std/`](../std): `std.text` for joining, printing and splitting text, and `std.seq` for flattening, deduplicating and counting. These are ordinary JuLang modules with their own examples, shared by ju0's spec and ju's. Like any other module a spec uses, they go on the command line, as in `ju0 check spec/ju0/lexer.ju std/text.ju std/seq.ju`.
+The spec uses the standard library in [`std/`](../std): `std.text` for joining, printing and splitting text, `std.seq` for flattening, deduplicating and counting, and `std.json` for reading and printing JSON. These are ordinary JuLang modules with their own examples and theorems. Like any other module a spec uses, they go on the command line, as in `ju0 check spec/ju0/lexer.ju std/text.ju std/seq.ju`.
 
 | File | Defines |
 | --- | --- |
@@ -22,7 +22,7 @@ The input language, called the ju0 subset here:
 - `type` aliases with `where` refinements, `record` with fields and invariants, `enum` with payloads, `const`;
 - type parameters on records, enums and defs: `record Box[T]`, `enum Tree[T] { Leaf, Node(T) }`, `def unbox[T](b: Box[T]) -> T`;
 - `def` with an inline expression or an indented block of `let`s ending in an expression;
-- `state volatile` and `state durable`, which differ only to `ju0 exec`: a run starts with each volatile variable at its initial value, and with each durable one where the last run left it;
+- `state volatile` and `state durable`, which differ only between runs of a program: a run starts with each volatile variable at its initial value, and with each durable one where the last run left it. A `cli` surface is one run per call; an `http` surface keeps both across the requests of one run;
 - `action` and `query` with `let`s and `when … =>` arms, and primed assignments in arm blocks;
 - top-level `invariant`, checked after every action step;
 - `step property`, also checked after every action step, which relates the state before it to the state after: `x` is a state variable's value before the step and `x'` its value after, and a query reads the state before. A violation is error E422;
@@ -49,7 +49,7 @@ ju0 also reads the parts of the precision layer it can't run, so a spec that use
 - `forall` and `exists` parse anywhere a lambda can stand, and evaluating one is error E420;
 - a `theorem` needs a prover, so `ju0 check` lists it as `skip <name>`, and `ju0 explore` tests it on drawn values.
 
-Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces other than `cli`, and budgets. When a spec loads, ju0 checks its names, effects, type names and arities, and assignments. It checks the types of values only at boundaries (parameters, results, fields, state and constants), not statically.
+Not in ju0: `choose`, `sample`, temporal properties, witnesses, capabilities, oracles, surfaces other than `cli` and `http`, and budgets. When a spec loads, ju0 checks its names, effects, type names and arities, and assignments. It checks the types of values only at boundaries (parameters, results, fields, state and constants), not statically.
 
 A `surface cli` is the spec of a command-line program, run once per call:
 
@@ -72,7 +72,28 @@ surface cli tally
 - A reply is `exit e`, then optionally `stdout e` and `stderr e`: an exit code in 0..255 (error E425 otherwise) and the exact text of each stream.
 - When no command fits, the `otherwise` reply runs, or, without one, exit 64 with the usage of every command on stderr.
 
-`ju0 exec <files...> -- <args...>` runs one call of the first file's surface: error E317 if it has none. ju0 keeps durable state in `.ju0-store` in the current directory: it holds the arguments of every run that ended without an error, and each run replays them before its own. That is slow, and obviously correct; a cache entry for the same spec may keep its state any way it likes. A run that ends in an error exits 2, prints the error, and changes no state.
+A `surface http` is the spec of an HTTP API. Its routes take the place of commands:
+
+```ju
+surface http tictactoe
+  route "POST /games/{game}/moves"
+    body json Move
+      else 400 json "bad move"
+    let Some(g) = nat_of(game)
+      else None => 404
+    call play(g, body)
+    on Some(Ok(s)) => 200 json s
+    on Some(Err(r)) => 422 json r
+    on None => 404
+```
+
+- A request is a call of three words: its method, its path without the query string, and its body, if it has one. A route's usage is a method (`GET`, `POST`, `PUT`, `PATCH` or `DELETE`) and a path. The first route whose method is the request's, and whose path has as many `/`-separated segments with the same plain ones, runs. A segment `{x}` binds `x` as a `String`.
+- `body json T` decodes the body as JSON into a value of type `T`, bound as `body`. A body that isn't JSON, or doesn't fit `T` and its refinements and invariants, gets the reply after `else`, or `400` with no body.
+- A reply is a status, then optionally `json e`: the value of `e` as JSON. The status must be in 100..599 (error E426 otherwise). When no route fits, the `otherwise` reply runs, or `404`.
+
+A value and its JSON: `Int` and `Nat` are numbers, `String` a string, `Bool` `true` or `false`; `Seq` and `Set` are arrays; a record is an object of its fields, where a missing `Option` field is `None`, and other keys are ignored; `None` is `null` and `Some(x)` is `x`; a constructor without a payload is its name as a string, `Circle(2)` is `{"Circle": 2}` and `Box(1, 2)` is `{"Box": [1, 2]}`; a `Map` with `String` keys is an object, and any other `Map` an array of `[key, value]` pairs. ju0 prints JSON with no spaces and object keys in order. It reads integers only, strings with the escapes `\"`, `\\`, `\/`, `\n` and `\t`, and no repeated keys.
+
+`ju0 exec <files...> -- <args...>` runs one call of the first file's surface: error E317 if it has none. For an `http` surface the arguments are a request, and ju0 prints its status and JSON body, as `201 0`, and exits 0. ju0 keeps durable state in `.ju0-store` in the current directory: it holds the arguments of every run that ended without an error, and each run replays them before its own. That is slow, and obviously correct; a cache entry for the same spec may keep its state any way it likes. A run that ends in an error exits 2, prints the error, and changes no state.
 
 `ju0 gate <files...> -- <program...>` checks a program that claims to implement the first file's surface, written in any language, against the spec:
 - It first explores the spec, as `ju0 explore` does. If a theorem, invariant or step property fails, the spec contradicts itself, so there is nothing to hold the program to: the gate prints explore's report and exits with its code without running the program. Otherwise the verdict starts with explore's summary.
@@ -80,7 +101,13 @@ surface cli tally
 - It runs each trace in a new empty directory, so the program starts from its initial state. Each call runs the program with the call's arguments added, and empty stdin. A word of the program that names a file in the current directory becomes an absolute path, so `python3 tally.py` works from anywhere.
 - It compares each call's exit code, stdout and stderr with what `ju0 exec` gives for the same trace. It prints the shortest trace that differs, up to its first differing call, and how many traces differ. It exits 0 when none differ, and 1 otherwise.
 
+For an `http` surface, the gate starts the program once for each trace, in a new empty directory, with the environment variable `PORT` set to a free port. It waits up to 10 seconds for the port to accept connections, sends the trace's requests one at a time, and stops the program after the last. It compares each response's status, and its body read as JSON with object keys in order, with the spec's answer. A request that ends in an error in the spec is answered `500` with no body.
+
+Each call's arguments are drawn from the pool, or, half the time, from the words in the answers earlier in the same trace, so a call can use an id an earlier call returned. A body is a drawn value of its type as JSON, or, a quarter of the time, a word from the pool.
+
 A call that can't start, or ends without an exit code, ends its trace, and the verdict shows it as `got nothing`. The draw is fixed, so the same spec always gets the same traces, and a deterministic program gets the same verdict.
+
+`ju0 serve <files...>` serves the first file's `http` surface on `127.0.0.1` at port `PORT`, or 8080, so `curl localhost:8080/games` asks the spec itself. Each request is answered as the spec says, with state kept in memory across requests, and lost when ju0 stops. It is error E317 if the file has no `http` surface, and error E002 if ju0 can't listen on the port.
 
 A `ju0 run` session line `reach goal` asks the spec a question: which calls, from the session's state, make `goal` true? `goal` is a `Bool` expression over state, as an invariant is. ju0 explores with `goal`'s negation as the only invariant, drawing calls to actions only, since queries can't change state, and adds the goal's literals to the pools, so `reach "abc" in links` can draw `"abc"`. It tries traces of 1 call, then 2, and so on up to 10, and prints the first it finds, shrunk, under `reached`. A goal that holds already is `reached` with no calls. A call that fails on the way is printed as an error, with the trace that led to it. When no trace reaches the goal, ju0 says so; the search is random, so that is no proof the goal can't be reached. The session's state stays as it was.
 
